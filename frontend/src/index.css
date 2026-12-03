@@ -1,0 +1,24 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;650;700&display=swap");
+
+:root {
+  font-family: "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif;
+  color: #1d3028;
+  background: #f6f8f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --canvas: #f6f8f5;
+  --ink: #1d3028;
+  --green-dark: #244c3b;
+  --green: #426f50;
+  --lime: #d7ec73;
+  --line: #dfe6df;
+  --muted: #7a887e;
+}
+
+* { box-sizing: border-box; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+button, input, select { font: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #a5bf45; outline-offset: 3px; }
+::selection { color: var(--ink); background: #d9eb8d; }

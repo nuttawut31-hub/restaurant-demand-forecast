@@ -1,0 +1,113 @@
+import { useRef, useState } from "react";
+import { API_ROOT, type Overview } from "../api/client";
+
+type Props = {
+  overview: Overview;
+  busy: boolean;
+  onUpload: (file: File) => Promise<void>;
+  onRestore: () => Promise<void>;
+};
+
+const schema = [
+  { name: "date", required: true, detail: "วันที่ขาย รูปแบบ YYYY-MM-DD" },
+  { name: "menu_item", required: true, detail: "ชื่อเมนู" },
+  { name: "units_sold", required: true, detail: "จำนวนที่ขายได้" },
+  { name: "units_prepared", required: false, detail: "จำนวนที่เตรียม" },
+  { name: "units_wasted", required: false, detail: "จำนวนที่เหลือหรือทิ้ง" },
+  { name: "unit_cost", required: false, detail: "ต้นทุนต่อหน่วย" },
+  { name: "promotion", required: false, detail: "มีโปรโมชันหรือไม่" },
+];
+
+export function DataModelPage({ overview, busy, onUpload, onRestore }: Props) {
+  const input = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  async function accept(file?: File) {
+    if (!file) return;
+    await onUpload(file);
+    if (input.current) input.current.value = "";
+  }
+
+  return (
+    <div className="page-content">
+      <section className="welcome-row">
+        <div>
+          <p className="eyebrow">ข้อมูลและโมเดล</p>
+          <h1>รู้ว่าระบบใช้ข้อมูลอะไร</h1>
+          <p className="subheading">ตรวจสอบชุดข้อมูล อัปโหลดไฟล์ยอดขาย หรือกลับไปใช้ข้อมูลตัวอย่าง</p>
+        </div>
+        <span className={"dataset-pill " + (overview.is_sample ? "is-sample" : "is-uploaded")}>
+          <span className="status-dot" />
+          {overview.is_sample ? "ข้อมูลจำลอง" : "ชุดข้อมูล: " + overview.active_dataset}
+        </span>
+      </section>
+
+      <section className="data-status">
+        <div className="data-status-symbol">▤</div>
+        <div className="data-status-main">
+          <p className="eyebrow">ชุดข้อมูลที่ใช้อยู่</p>
+          <h2>{overview.active_dataset}</h2>
+          <p>{overview.row_count.toLocaleString("th-TH")} แถว · {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric" }).format(new Date(overview.date_range.start + "T00:00:00"))} – {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric" }).format(new Date(overview.date_range.end + "T00:00:00"))}</p>
+        </div>
+        {!overview.is_sample && (
+          <button className="button-secondary" onClick={onRestore} disabled={busy}>
+            {busy ? "กำลังคืนข้อมูล..." : "คืนค่าข้อมูลตัวอย่าง"}
+          </button>
+        )}
+      </section>
+
+      <div className="data-grid">
+        <section className="data-section">
+          <div className="section-heading"><div><p className="eyebrow">นำเข้าข้อมูล</p><h2>ใช้ไฟล์ยอดขายของคุณ</h2></div></div>
+          <div
+            className={"dropzone " + (dragging ? "is-dragging" : "")}
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              void accept(event.dataTransfer.files[0]).catch(() => undefined);
+            }}
+          >
+            <div className="upload-symbol">↑</div>
+            <strong>วางไฟล์ CSV ที่นี่</strong>
+            <span>หรือเลือกไฟล์จากอุปกรณ์ของคุณ · สูงสุด 5 MB</span>
+            <button className="button-primary" type="button" onClick={() => input.current?.click()} disabled={busy}>
+              {busy ? "กำลังประมวลผล..." : "เลือกไฟล์"}
+            </button>
+            <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={(event) => void accept(event.target.files?.[0]).catch(() => undefined)} />
+          </div>
+          <a className="sample-download" href={API_ROOT + "/api/data/sample.csv"}>ดาวน์โหลด CSV ตัวอย่าง</a>
+          <p className="data-storage-note">ระบบเก็บข้อมูลที่อัปโหลดไว้ในเครื่องนี้ จนกว่าจะเปลี่ยนชุดข้อมูล</p>
+        </section>
+
+        <section className="data-section schema-section">
+          <div className="section-heading"><div><p className="eyebrow">รูปแบบไฟล์</p><h2>คอลัมน์ที่รองรับ</h2></div></div>
+          <div className="schema-list">
+            {schema.map((column) => (
+              <div className="schema-row" key={column.name}>
+                <div><code>{column.name}</code><span>{column.detail}</span></div>
+                <em className={column.required ? "required-mark" : ""}>{column.required ? "จำเป็น" : "เสริม"}</em>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="method-section">
+        <div className="method-heading">
+          <span className="method-mark">≈</span>
+          <div><p className="eyebrow">วิธีคาดการณ์</p><h2>เรียนรู้จากวันในสัปดาห์และยอดขายก่อนหน้า</h2></div>
+        </div>
+        <div className="method-columns">
+          <p>โมเดลใช้จำนวนขายย้อนหลัง วันในสัปดาห์ แนวโน้ม และค่าเฉลี่ยช่วงล่าสุดเพื่อประมาณยอดขายของแต่ละเมนู จากนั้นปัดขึ้นเป็นจำนวนจานที่ควรเตรียม</p>
+          <p>ระบบทดสอบกับช่วงข้อมูลท้ายที่กันไว้ และเปรียบเทียบกับการใช้ยอดขายวันเดียวกันของสัปดาห์ก่อน ช่วงต่ำ–สูงมาจากความคลาดเคลื่อนที่พบในการทดสอบย้อนหลัง</p>
+        </div>
+        <div className="method-warning">
+          <strong>ข้อจำกัดของต้นแบบ</strong>
+          <span>ข้อมูลตัวอย่างสร้างขึ้นเพื่อสาธิตเท่านั้น ผลคาดการณ์ไม่ใช่คำรับรองว่าจะลดของเสียหรือแทนการตัดสินใจของร้านได้</span>
+        </div>
+      </section>
+    </div>
+  );
+}
