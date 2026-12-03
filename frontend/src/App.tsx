@@ -3,12 +3,14 @@ import { getForecast, getOverview, restoreSample, uploadCsv, type MenuForecast, 
 import { DataModelPage } from "./pages/DataModelPage";
 import { ForecastPage } from "./pages/ForecastPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { ProcurementPage } from "./pages/ProcurementPage";
 import "./App.css";
 
-type Page = "overview" | "forecast" | "data";
+type Page = "overview" | "forecast" | "procurement" | "data";
 const navigation: { id: Page; label: string; glyph: string }[] = [
   { id: "overview", label: "ภาพรวม", glyph: "⌂" },
   { id: "forecast", label: "คาดการณ์", glyph: "⌁" },
+  { id: "procurement", label: "วัตถุดิบและจัดซื้อ", glyph: "◫" },
   { id: "data", label: "ข้อมูลและโมเดล", glyph: "▤" },
 ];
 
@@ -20,6 +22,7 @@ export default function App() {
   const [horizonDays, setHorizonDays] = useState(7);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingForecast, setLoadingForecast] = useState(false);
+  const [datasetVersion, setDatasetVersion] = useState(0);
   const [today] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -61,7 +64,7 @@ export default function App() {
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "โหลดผลคาดการณ์ไม่ได้"); })
       .finally(() => { if (active) setLoadingForecast(false); });
     return () => { active = false; };
-  }, [selectedItem, horizonDays, overview?.active_dataset]);
+  }, [selectedItem, horizonDays, overview?.active_dataset, datasetVersion]);
 
   async function handleUpload(file: File) {
     setBusy(true);
@@ -72,6 +75,7 @@ export default function App() {
       setForecast(null);
       setLoadingForecast(true);
       await loadOverview();
+      setDatasetVersion((v) => v + 1);
       setPage("overview");
       const warnings = result.warnings.slice(0, 2).join(" · ");
       setNotice("นำเข้า " + result.row_count.toLocaleString("th-TH") + " แถวแล้ว" + (warnings ? " · " + warnings : ""));
@@ -83,7 +87,7 @@ export default function App() {
   }
 
   async function handleRestore() {
-    if (!window.confirm("คืนค่าข้อมูลตัวอย่างหรือไม่? ข้อมูลที่อัปโหลดอยู่จะถูกแทนที่")) return;
+    if (!window.confirm("คืนค่าข้อมูลตัวอย่างหรือไม่? ยอดขาย สูตรอาหาร และสต็อกคงเหลือที่แก้ไขไว้จะถูกแทนที่ด้วยชุดข้อมูลตัวอย่าง")) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -92,7 +96,8 @@ export default function App() {
       setForecast(null);
       setLoadingForecast(true);
       await loadOverview();
-      setNotice("คืนค่าข้อมูลตัวอย่างแล้ว");
+      setDatasetVersion((v) => v + 1);
+      setNotice("คืนค่าข้อมูลตัวอย่าง (ยอดขาย สูตรอาหาร และสต็อก) แล้ว");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "คืนค่าข้อมูลไม่ได้");
     } finally {
@@ -117,6 +122,16 @@ export default function App() {
     if (page === "forecast") {
       return <ForecastPage overview={overview} forecast={forecast} selectedItem={selectedItem} onSelectItem={selectItem} horizonDays={horizonDays} onHorizonChange={selectHorizon} />;
     }
+    if (page === "procurement") {
+      return (
+        <ProcurementPage
+          overview={overview}
+          onDataChanged={loadOverview}
+          onNotice={setNotice}
+          onError={setError}
+        />
+      );
+    }
     if (page === "data") {
       return <DataModelPage overview={overview} busy={busy} onUpload={handleUpload} onRestore={handleRestore} />;
     }
@@ -127,6 +142,7 @@ export default function App() {
         selectedItem={selectedItem}
         onSelectItem={selectItem}
         onOpenForecast={() => setPage("forecast")}
+        onOpenProcurement={() => setPage("procurement")}
       />
     );
   }

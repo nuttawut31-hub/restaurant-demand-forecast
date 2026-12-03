@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date, timedelta
 from math import ceil
 from typing import Any
@@ -11,6 +12,12 @@ from sklearn.metrics import mean_absolute_error
 
 MIN_HISTORY_DAYS = 90
 FEATURE_START = 28
+
+_FORECAST_CACHE: dict[tuple[int, str, int], dict[str, Any]] = {}
+
+
+def clear_forecast_cache() -> None:
+    _FORECAST_CACHE.clear()
 
 
 def _features(history: list[float], index: int, start_date: date) -> list[float]:
@@ -93,15 +100,41 @@ def _evaluate(history: list[float], start_date: date) -> dict[str, Any]:
     }
 
 
-def forecast_menu(frame: pd.DataFrame, menu_item: str, horizon_days: int = 7) -> dict[str, Any]:
+def forecast_menu(
+    frame: pd.DataFrame,
+    menu_item: str,
+    horizon_days: int = 7,
+    revision: int | None = None,
+) -> dict[str, Any]:
+    cache_key = (revision, menu_item, horizon_days) if revision is not None else None
+    if cache_key is not None and cache_key in _FORECAST_CACHE:
+        return deepcopy(_FORECAST_CACHE[cache_key])
+
     calendar, values, observed_days = _series_for_item(frame, menu_item)
     if not values:
-        return {"menu_item": menu_item, "history": [], "forecast": [], "metrics": None,
-                "model": "HistGradientBoostingRegressor", "limitations": ["ไม่พบเมนูนี้ในข้อมูล"]}
+        result: dict[str, Any] = {
+            "menu_item": menu_item,
+            "history": [],
+            "forecast": [],
+            "metrics": None,
+            "model": "HistGradientBoostingRegressor",
+            "limitations": ["ไม่พบเมนูนี้ในข้อมูล"],
+        }
+        if cache_key is not None:
+            _FORECAST_CACHE[cache_key] = deepcopy(result)
+        return result
     if observed_days < MIN_HISTORY_DAYS:
-        return {"menu_item": menu_item, "history": [], "forecast": [], "metrics": None,
-                "model": "HistGradientBoostingRegressor",
-                "limitations": [f"ต้องมีข้อมูลรายวันอย่างน้อย {MIN_HISTORY_DAYS} วันต่อเมนู"]}
+        result = {
+            "menu_item": menu_item,
+            "history": [],
+            "forecast": [],
+            "metrics": None,
+            "model": "HistGradientBoostingRegressor",
+            "limitations": [f"ต้องมีข้อมูลรายวันอย่างน้อย {MIN_HISTORY_DAYS} วันต่อเมนู"],
+        }
+        if cache_key is not None:
+            _FORECAST_CACHE[cache_key] = deepcopy(result)
+        return result
 
     first_day = calendar[0]
     evaluation = _evaluate(values, first_day)
@@ -129,7 +162,7 @@ def forecast_menu(frame: pd.DataFrame, menu_item: str, horizon_days: int = 7) ->
                for index in range(start_index, len(calendar))]
     metric_keys = ("mae", "wape", "baseline_mae", "baseline_wape", "holdout_days",
                    "actual_sum", "absolute_error_sum", "baseline_absolute_error_sum")
-    return {
+    result = {
         "menu_item": menu_item,
         "history": history,
         "forecast": predictions,
@@ -137,19 +170,41 @@ def forecast_menu(frame: pd.DataFrame, menu_item: str, horizon_days: int = 7) ->
         "model": "HistGradientBoostingRegressor",
         "limitations": ["ช่วงคาดการณ์และค่าความไม่แน่นอนขึ้นกับข้อมูลที่มี"],
     }
+    if cache_key is not None:
+        _FORECAST_CACHE[cache_key] = deepcopy(result)
+    return result
 
 
-def build_overview(frame: pd.DataFrame, active_dataset: str, is_sample: bool = False) -> dict[str, Any]:
+def forecast_all_menus(
+    frame: pd.DataFrame,
+    horizon_days: int = 7,
+    revision: int | None = None,
+) -> dict[str, dict[str, Any]]:
+    menu_items = sorted(frame["menu_item"].unique().tolist())
+    return {
+        item: forecast_menu(frame, item, horizon_days, revision=revision)
+        for item in menu_items
+    }
+
+
+def build_overview(
+    frame: pd.DataFrame,
+    active_dataset: str,
+    is_sample: bool = False,
+    revision: int | None = None,
+    procurement_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     dates = pd.to_datetime(frame["date"])
     menu_items = sorted(frame["menu_item"].unique().tolist())
     available_fields = set(frame.attrs.get("available_fields", ["date", "menu_item", "units_sold"]))
+    forecasts = forecast_all_menus(frame, 7, revision=revision)
     forecast_summary: list[dict[str, Any]] = []
     aggregate_actual = aggregate_error = aggregate_baseline_error = 0.0
     holdout_days = 0
     available_metrics = []
 
     for item in menu_items:
-        result = forecast_menu(frame, item, 7)
+        result = forecasts[item]
         points = result["forecast"]
         forecast_summary.append({
             "menu_item": item,
@@ -170,7 +225,7 @@ def build_overview(frame: pd.DataFrame, active_dataset: str, is_sample: bool = F
         total_waste = float(frame["units_wasted"].sum())
     mae = (sum(metric["mae"] for metric in available_metrics) / len(available_metrics)) if available_metrics else None
 
-    return {
+    overview: dict[str, Any] = {
         "active_dataset": active_dataset,
         "is_sample": is_sample,
         "date_range": {"start": dates.min().date().isoformat(), "end": dates.max().date().isoformat()},
@@ -188,3 +243,6 @@ def build_overview(frame: pd.DataFrame, active_dataset: str, is_sample: bool = F
             "holdout_days": holdout_days,
         },
     }
+    if procurement_summary is not None:
+        overview["procurement_summary"] = procurement_summary
+    return overview

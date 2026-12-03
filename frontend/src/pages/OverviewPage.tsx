@@ -1,5 +1,6 @@
 import type { ForecastSummary, MenuForecast, Overview } from "../api/client";
 import { SalesChart } from "../components/SalesChart";
+import { RISK_MODE_META, formatBaht } from "../utils/format";
 
 type Props = {
   overview: Overview;
@@ -7,6 +8,7 @@ type Props = {
   selectedItem: string;
   onSelectItem: (item: string) => void;
   onOpenForecast: () => void;
+  onOpenProcurement: () => void;
 };
 
 function number(value: number | null | undefined) {
@@ -34,8 +36,9 @@ function PrepList({ rows }: { rows: ForecastSummary[] }) {
   );
 }
 
-export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, onOpenForecast }: Props) {
+export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, onOpenForecast, onOpenProcurement }: Props) {
   const firstForecast = forecast?.forecast[0];
+  const proc = overview.procurement_summary;
   const modelWape = overview.model_metrics.wape;
   const baselineWape = overview.model_metrics.baseline_wape;
   const comparisonAvailable = modelWape != null && baselineWape != null;
@@ -75,9 +78,37 @@ export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, o
             <span className="prep-count">{overview.forecast_summary.length} เมนู</span>
           </div>
           <PrepList rows={overview.forecast_summary} />
-          <p className="prep-note">จำนวนนี้อิงจากยอดขายที่คาดการณ์ และยังไม่หักสต็อกวัตถุดิบ</p>
+          <p className="prep-note">จำนวนนี้อิงจากยอดขายคาดการณ์รายจาน · ดูการแปลงเป็นวัตถุดิบและหักสต็อกได้ที่หน้า "วัตถุดิบและจัดซื้อ"</p>
         </div>
       </section>
+
+      {proc && (
+        <section className="overview-proc-card" aria-label="สรุปแผนจัดซื้อวัตถุดิบ">
+          <div className="overview-proc-main">
+            <p className="eyebrow">
+              แผนจัดซื้อวัตถุดิบ · รอบ {proc.window_days} วัน · โหมด{RISK_MODE_META[proc.risk_mode].label}
+            </p>
+            <h2>
+              {proc.items_to_order_count > 0
+                ? `มีวัตถุดิบต้องสั่งซื้อ ${number(proc.items_to_order_count)} รายการ`
+                : "สต็อกปัจจุบันเพียงพอสำหรับรอบนี้แล้ว"}
+            </h2>
+            <div className="overview-proc-meta">
+              <span>งบประมาณโดยประมาณ <strong>{formatBaht(proc.estimated_total_cost)}</strong></span>
+              {proc.perishability_alert_count > 0 && (
+                <span className="proc-meta-warn">ของสดควรแบ่งซื้อ {number(proc.perishability_alert_count)} รายการ</span>
+              )}
+              {proc.menus_without_recipe_count > 0 && (
+                <span className="proc-meta-warn">{number(proc.menus_without_recipe_count)} เมนูยังไม่มีสูตร</span>
+              )}
+              {proc.is_sample_recipes && <span className="proc-meta-sample">สูตรและสต็อกจำลอง</span>}
+            </div>
+          </div>
+          <button type="button" className="button-primary" onClick={onOpenProcurement}>
+            เปิดแผนจัดซื้อและวัตถุดิบ ↗
+          </button>
+        </section>
+      )}
 
       <section className="metrics-strip" aria-label="สรุปข้อมูล">
         <div className="metric-cell"><span className="metric-label">ขายสะสมในชุดข้อมูล</span><strong>{number(overview.total_sales)} <small>จาน</small></strong></div>

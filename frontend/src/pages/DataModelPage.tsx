@@ -49,7 +49,7 @@ export function DataModelPage({ overview, busy, onUpload, onRestore }: Props) {
           <h2>{overview.active_dataset}</h2>
           <p>{overview.row_count.toLocaleString("th-TH")} แถว · {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric" }).format(new Date(overview.date_range.start + "T00:00:00"))} – {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric" }).format(new Date(overview.date_range.end + "T00:00:00"))}</p>
         </div>
-        {!overview.is_sample && (
+        {(!overview.is_sample || overview.procurement_summary?.is_sample_recipes === false) && (
           <button className="button-secondary" onClick={onRestore} disabled={busy}>
             {busy ? "กำลังคืนข้อมูล..." : "คืนค่าข้อมูลตัวอย่าง"}
           </button>
