@@ -14,11 +14,53 @@
   --green: #426f50;
   --lime: #d7ec73;
   --line: #dfe6df;
-  --muted: #7a887e;
+  --muted: #5d6c62;
+
+  /* Global Typography Scale (floor: 13px / 0.8125rem) */
+  --font-xs: 0.8125rem;
+  --font-sm: 0.875rem;
+  --font-md: 0.9375rem;
+  --font-base: 1rem;
+  --font-input: 1rem;
+  --font-lg: 1.125rem;
+  --font-xl: 1.375rem;
+  --font-2xl: 1.625rem;
+  --font-display: clamp(1.75rem, 3vw, 2.5rem);
+  --font-hero-num: clamp(3rem, 5vw, 4.25rem);
+
+  /* Thai-friendly line heights */
+  --leading-tight: 1.3;
+  --leading-snug: 1.45;
+  --leading-normal: 1.6;
+  --leading-relaxed: 1.75;
+
+  /* Sidebar width synced with scale */
+  --sidebar-width: 260px;
+}
+
+:root[data-font-scale="large"] {
+  --font-xs: 0.9375rem;
+  --font-sm: 1rem;
+  --font-md: 1.0625rem;
+  --font-base: 1.125rem;
+  --font-input: 1.125rem;
+  --font-lg: 1.3125rem;
+  --font-xl: 1.625rem;
+  --font-2xl: 1.875rem;
+  --font-display: clamp(2rem, 3.3vw, 2.75rem);
+  --font-hero-num: clamp(3.375rem, 5.5vw, 4.75rem);
+  --sidebar-width: 276px;
 }
 
 * { box-sizing: border-box; }
-body { min-width: 320px; min-height: 100vh; margin: 0; }
-button, input, select { font: inherit; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #a5bf45; outline-offset: 3px; }
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  font-size: var(--font-base);
+  line-height: var(--leading-normal);
+}
+button, input, select, textarea { font: inherit; }
+input, select, textarea { font-size: var(--font-input); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #a5bf45; outline-offset: 3px; }
 ::selection { color: var(--ink); background: #d9eb8d; }
