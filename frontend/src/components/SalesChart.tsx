@@ -7,11 +7,11 @@ type Props = {
 };
 
 const width = 900;
-const height = 292;
-const left = 48;
-const right = 20;
-const top = 18;
-const bottom = 38;
+const height = 316;
+const left = 62;
+const right = 28;
+const top = 22;
+const bottom = 48;
 
 function dateLabel(value: string) {
   return new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short" }).format(new Date(value + "T00:00:00"));
@@ -47,6 +47,11 @@ export function SalesChart({ history, forecast, label }: Props) {
   const band = forecast.length ? upper + " " + lower + " Z" : "";
   const dividerX = x(Math.max(0, actual.length - 1)) + (actual.length ? plotWidth / total / 2 : 0);
   const yTicks = [0, Math.round(maximum / 2), Math.round(maximum)];
+  const midX = actual.length > 1 ? x(actual.length - 1) : null;
+  const showMidLabel =
+    midX != null &&
+    midX - left >= 95 &&
+    (forecast.length === 0 || width - right - midX >= 95);
 
   return (
     <div className="chart-frame">
@@ -59,7 +64,7 @@ export function SalesChart({ history, forecast, label }: Props) {
         {yTicks.map((tick) => (
           <g key={tick}>
             <line x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} className="chart-grid" />
-            <text x={left - 12} y={y(tick) + 4} textAnchor="end" className="chart-axis">{tick}</text>
+            <text x={left - 12} y={y(tick) + 5} textAnchor="end" className="chart-axis">{tick.toLocaleString("th-TH")}</text>
           </g>
         ))}
         {band && <path d={band} className="chart-range" />}
@@ -70,9 +75,18 @@ export function SalesChart({ history, forecast, label }: Props) {
         {forecast.map((point, index) => (
           <circle key={point.date} cx={x(actual.length + index)} cy={y(point.predicted_units)} r="4.5" className="chart-point-forecast" />
         ))}
-        <text x={left} y={height - 8} className="chart-axis">{dateLabel(actual.length ? history[0].date : forecast[0].date)}</text>
-        {actual.length > 1 && <text x={x(actual.length - 1)} y={height - 8} textAnchor="middle" className="chart-axis">{dateLabel(history[history.length - 1].date)}</text>}
-        {forecast.length > 0 && <text x={width - right} y={height - 8} textAnchor="end" className="chart-axis">{dateLabel(forecast[forecast.length - 1].date)}</text>}
+        <text x={left} y={height - 12} className="chart-axis">{dateLabel(actual.length ? history[0].date : forecast[0].date)}</text>
+        {showMidLabel && midX != null && (
+          <text
+            x={midX}
+            y={height - 12}
+            textAnchor={forecast.length === 0 ? "end" : "middle"}
+            className="chart-axis"
+          >
+            {dateLabel(history[history.length - 1].date)}
+          </text>
+        )}
+        {forecast.length > 0 && <text x={width - right} y={height - 12} textAnchor="end" className="chart-axis">{dateLabel(forecast[forecast.length - 1].date)}</text>}
       </svg>
       <div className="chart-footnote">เส้นแบ่งแสดงจุดเริ่มต้นของการคาดการณ์ · หน่วย: จานต่อวัน</div>
     </div>

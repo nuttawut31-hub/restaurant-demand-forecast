@@ -4,6 +4,7 @@ import { DataModelPage } from "./pages/DataModelPage";
 import { ForecastPage } from "./pages/ForecastPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProcurementPage } from "./pages/ProcurementPage";
+import { applyFontScale, readStoredFontScale, type FontScale } from "./utils/fontScale";
 import "./App.css";
 
 type Page = "overview" | "forecast" | "procurement" | "data";
@@ -27,6 +28,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [fontScale, setFontScale] = useState<FontScale>(() => readStoredFontScale());
+
+  function handleFontScaleChange(next: FontScale) {
+    setFontScale(next);
+    applyFontScale(next);
+  }
 
   const loadOverview = useCallback(async () => {
     const data = await getOverview();
@@ -183,7 +190,28 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb"><span>ครัวพอดี</span><b>/</b><strong>{navigation.find((item) => item.id === page)?.label}</strong></div>
-          <div className="topbar-date"><span className="topbar-date-mark">◷</span>{new Intl.DateTimeFormat("th-TH", { weekday: "long", day: "numeric", month: "long" }).format(today)}</div>
+          <div className="topbar-actions">
+            <div className="font-scale-toggle" role="group" aria-label="ขนาดตัวอักษร">
+              <button
+                type="button"
+                className={"font-scale-btn " + (fontScale === "standard" ? "is-active" : "")}
+                aria-pressed={fontScale === "standard"}
+                onClick={() => handleFontScaleChange("standard")}
+              >
+                มาตรฐาน
+              </button>
+              <button
+                type="button"
+                className={"font-scale-btn " + (fontScale === "large" ? "is-active" : "")}
+                aria-pressed={fontScale === "large"}
+                onClick={() => handleFontScaleChange("large")}
+              >
+                <span className="font-scale-label-full">ตัวใหญ่สำหรับหน้าครัว</span>
+                <span className="font-scale-label-short" aria-hidden="true">ตัวใหญ่หน้าครัว</span>
+              </button>
+            </div>
+            <div className="topbar-date"><span className="topbar-date-mark">◷</span>{new Intl.DateTimeFormat("th-TH", { weekday: "long", day: "numeric", month: "long" }).format(today)}</div>
+          </div>
         </header>
         {error && <div className="global-alert" role="alert"><span>{error}</span><button onClick={() => setError("")} aria-label="ปิดข้อความ">×</button></div>}
         {notice && <div className="global-notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="ปิดข้อความ">×</button></div>}
