@@ -80,13 +80,21 @@ def build_procurement_plan(
     is_sample_sales: bool = True,
     is_sample_recipes: bool = True,
     revision: int | None = None,
+    promo_dates: set[str] | None = None,
+    promo_map: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     if window_days not in ALLOWED_WINDOWS:
         raise ValueError("รอบจัดซื้อต้องเป็น 1, 3 หรือ 7 วัน")
     if risk_mode not in ALLOWED_RISK_MODES:
         raise ValueError("โหมดความเสี่ยงต้องเป็น lean, balanced หรือ safe")
 
-    forecasts = forecast_all_menus(frame, 7, revision=revision)
+    forecasts = forecast_all_menus(
+        frame,
+        7,
+        revision=revision,
+        promo_dates=promo_dates,
+        promo_map=promo_map,
+    )
     active_menus = sorted(frame["menu_item"].unique().tolist())
 
     menus_without_recipe: list[str] = []
@@ -94,9 +102,7 @@ def build_procurement_plan(
     menu_demands: list[dict[str, Any]] = []
     window_dates: list[str] = []
 
-    # ingredient_id -> daily required quantities list of length window_days
     daily_usage: dict[int, list[float]] = {int(ing["id"]): [0.0] * window_days for ing in ingredients}
-    # ingredient_id -> list of menu breakdown dicts
     breakdown_by_ingredient: dict[int, list[dict[str, Any]]] = {int(ing["id"]): [] for ing in ingredients}
 
     for menu_item in active_menus:
@@ -114,7 +120,11 @@ def build_procurement_plan(
             menus_without_recipe.append(menu_item)
 
         daily_dishes = [
-            {"date": point["date"], "dishes": target_dishes_for_point(point, risk_mode)}
+            {
+                "date": point["date"],
+                "dishes": target_dishes_for_point(point, risk_mode),
+                "promotion": bool(point.get("promotion", False)),
+            }
             for point in points
         ]
         total_dishes = sum(entry["dishes"] for entry in daily_dishes)
@@ -219,6 +229,11 @@ def build_procurement_plan(
     )
 
     included_menus_count = sum(1 for item in menu_demands if item["has_forecast"] and item["has_recipe"])
+    applied_promo_map: dict[str, list[str]] = {}
+    for demand in menu_demands:
+        promo_days = [day["date"] for day in demand["daily_dishes"] if day.get("promotion")]
+        if promo_days:
+            applied_promo_map[demand["menu_item"]] = promo_days
 
     return {
         "window_days": window_days,
@@ -226,6 +241,7 @@ def build_procurement_plan(
         "date_range": {"start": window_dates[0], "end": window_dates[-1]} if window_dates else None,
         "is_sample_sales": is_sample_sales,
         "is_sample_recipes": is_sample_recipes,
+        "applied_promo_map": applied_promo_map,
         "summary": {
             "items_to_order_count": items_to_order_count,
             "total_ingredients_count": len(ingredients),

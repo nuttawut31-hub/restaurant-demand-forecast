@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   getProcurementCsvUrl,
   type ProcurementItem,
   type ProcurementPlan,
+  type PromoMap,
   type RiskMode,
 } from "../api/client";
 import {
@@ -22,17 +23,36 @@ type Props = {
   loading: boolean;
   windowDays: number;
   riskMode: RiskMode;
+  promoMap: PromoMap;
+  onClearPromos: () => void;
   onWindowChange: (days: number) => void;
   onRiskModeChange: (mode: RiskMode) => void;
   onUpdateStock: (ingredientId: number, stockOnHand: number) => Promise<void>;
   onOpenRecipes: () => void;
 };
 
+function getStockStep(item: ProcurementItem): number {
+  const unit = item.base_unit.trim();
+  const isWeightOrVolume = unit === "กรัม" || unit === "มล.";
+  if (item.pack_size != null && item.pack_size > 0) {
+    const half = item.pack_size / 2;
+    if (isWeightOrVolume) {
+      if (half >= 500) return Math.round(half / 100) * 100;
+      if (half >= 100) return Math.round(half / 50) * 50;
+      return Math.max(25, Math.round(half / 25) * 25);
+    }
+    return item.pack_size <= 4 ? 1 : Math.max(1, Math.round(half));
+  }
+  return isWeightOrVolume ? 100 : 1;
+}
+
 export function ShoppingPlanPanel({
   plan,
   loading,
   windowDays,
   riskMode,
+  promoMap,
+  onClearPromos,
   onWindowChange,
   onRiskModeChange,
   onUpdateStock,
@@ -43,6 +63,24 @@ export function ShoppingPlanPanel({
   const [stockDrafts, setStockDrafts] = useState<Record<number, string>>({});
   const [savingId, setSavingId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const debounceTimersRef = useRef<Record<number, number>>({});
+
+  useEffect(() => {
+    const timers = debounceTimersRef.current;
+    return () => {
+      for (const timerId of Object.values(timers)) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, []);
+
+  function cancelPendingDebounce(ingredientId: number) {
+    const existing = debounceTimersRef.current[ingredientId];
+    if (existing != null) {
+      window.clearTimeout(existing);
+      delete debounceTimersRef.current[ingredientId];
+    }
+  }
 
   function clearDraft(ingredientId: number) {
     setStockDrafts((prev) => {
@@ -53,7 +91,26 @@ export function ShoppingPlanPanel({
     });
   }
 
+  async function saveStockValue(item: ProcurementItem, nextValue: number) {
+    if (Number.isNaN(nextValue) || nextValue < 0) {
+      clearDraft(item.ingredient_id);
+      return;
+    }
+    if (Math.abs(nextValue - item.stock_on_hand) < 1e-6) {
+      clearDraft(item.ingredient_id);
+      return;
+    }
+    setSavingId(item.ingredient_id);
+    try {
+      await onUpdateStock(item.ingredient_id, nextValue);
+      clearDraft(item.ingredient_id);
+    } finally {
+      setSavingId(null);
+    }
+  }
+
   async function commitStock(item: ProcurementItem) {
+    cancelPendingDebounce(item.ingredient_id);
     if (!(item.ingredient_id in stockDrafts)) return;
     const raw = stockDrafts[item.ingredient_id].trim();
     const parsed = Number(raw);
@@ -61,17 +118,23 @@ export function ShoppingPlanPanel({
       clearDraft(item.ingredient_id);
       return;
     }
-    if (Math.abs(parsed - item.stock_on_hand) < 1e-6) {
-      clearDraft(item.ingredient_id);
-      return;
-    }
-    setSavingId(item.ingredient_id);
-    try {
-      await onUpdateStock(item.ingredient_id, parsed);
-      clearDraft(item.ingredient_id);
-    } finally {
-      setSavingId(null);
-    }
+    await saveStockValue(item, parsed);
+  }
+
+  function stepStock(item: ProcurementItem, direction: -1 | 1) {
+    const step = getStockStep(item);
+    const currentRaw = stockDrafts[item.ingredient_id];
+    const currentNum = currentRaw != null && currentRaw.trim() !== "" && !Number.isNaN(Number(currentRaw))
+      ? Number(currentRaw)
+      : item.stock_on_hand;
+    const nextValue = Math.max(0, Math.round((currentNum + direction * step) * 100) / 100);
+    setStockDrafts((prev) => ({ ...prev, [item.ingredient_id]: String(nextValue) }));
+
+    cancelPendingDebounce(item.ingredient_id);
+    debounceTimersRef.current[item.ingredient_id] = window.setTimeout(() => {
+      delete debounceTimersRef.current[item.ingredient_id];
+      void saveStockValue(item, nextValue);
+    }, 600);
   }
 
   async function handleCopyLine() {
@@ -100,6 +163,9 @@ export function ShoppingPlanPanel({
     return item.status !== "unused";
   });
   const unusedCount = (plan?.items ?? []).filter((item) => item.status === "unused").length;
+  const simulatedPromotions = Object.entries(plan?.applied_promo_map ?? {}).flatMap(([menu_item, dates]) =>
+    dates.map((date) => ({ menu_item, date })),
+  );
 
   return (
     <div className="proc-section">
@@ -112,6 +178,7 @@ export function ShoppingPlanPanel({
                 key={days}
                 type="button"
                 className={"seg-pill " + (windowDays === days ? "is-active" : "")}
+                aria-pressed={windowDays === days}
                 onClick={() => onWindowChange(days)}
               >
                 {days} วัน
@@ -128,6 +195,7 @@ export function ShoppingPlanPanel({
                 key={mode}
                 type="button"
                 className={"seg-pill " + (riskMode === mode ? "is-active" : "")}
+                aria-pressed={riskMode === mode}
                 onClick={() => onRiskModeChange(mode)}
               >
                 {RISK_MODE_META[mode].label}
@@ -147,7 +215,7 @@ export function ShoppingPlanPanel({
           </button>
           <a
             className="button-secondary export-link"
-            href={getProcurementCsvUrl(windowDays, riskMode)}
+            href={getProcurementCsvUrl(windowDays, riskMode, promoMap)}
             download={`shopping-list-${windowDays}d-${riskMode}.csv`}
           >
             ดาวน์โหลด CSV
@@ -161,6 +229,24 @@ export function ShoppingPlanPanel({
           <span> · ช่วงวันที่ {formatShortDate(plan.date_range.start)} – {formatShortDate(plan.date_range.end)}</span>
         )}
       </p>
+
+      {simulatedPromotions.length > 0 && (
+        <section className="proc-promo-banner" role="status">
+          <div>
+            <strong>กำลังคำนวณรวมวันโปรโมชันจำลอง ({simulatedPromotions.length} รายการเมนู-วัน)</strong>
+            <p>
+              {simulatedPromotions
+                .slice(0, 4)
+                .map((entry) => `${entry.menu_item} (${formatShortDate(entry.date)})`)
+                .join(" · ")}
+              {simulatedPromotions.length > 4 ? ` และอีก ${simulatedPromotions.length - 4} รายการ` : ""}
+            </p>
+          </div>
+          <button type="button" className="button-secondary btn-xs" onClick={onClearPromos}>
+            ล้างการจำลองโปรโมชัน
+          </button>
+        </section>
+      )}
 
       {plan && (plan.warnings.menus_without_recipe.length > 0 || plan.warnings.menus_insufficient_history.length > 0) && (
         <section className="proc-warning-banner" role="status">
@@ -222,6 +308,7 @@ export function ShoppingPlanPanel({
               key={key}
               type="button"
               className={"filter-pill " + (filter === key ? "is-active" : "")}
+              aria-pressed={filter === key}
               onClick={() => setFilter(key)}
             >
               {label}
@@ -256,7 +343,7 @@ export function ShoppingPlanPanel({
               <tr>
                 <th>วัตถุดิบ</th>
                 <th>ต้องใช้ ({windowDays} วัน)</th>
-                <th>สต็อกคงเหลือ (แก้ได้ทันที)</th>
+                <th>สต็อกคงเหลือ (แตะปรับหรือพิมพ์)</th>
                 <th>แนะนำให้ซื้อ</th>
                 <th className="num-col">งบประมาณ</th>
               </tr>
@@ -265,6 +352,7 @@ export function ShoppingPlanPanel({
               {visibleItems.map((item) => {
                 const draftVal = stockDrafts[item.ingredient_id] ?? String(item.stock_on_hand);
                 const parsedDraft = Number(draftVal);
+                const step = getStockStep(item);
                 const isDirty =
                   item.ingredient_id in stockDrafts &&
                   draftVal.trim() !== "" &&
@@ -276,6 +364,7 @@ export function ShoppingPlanPanel({
                   !Number.isNaN(parsedDraft) &&
                   parsedDraft >= 1000 &&
                   (item.base_unit === "กรัม" || item.base_unit === "มล.");
+                const isSaving = savingId === item.ingredient_id;
 
                 return (
                   <Fragment key={item.ingredient_id}>
@@ -312,19 +401,31 @@ export function ShoppingPlanPanel({
 
                       <td className="stock-cell" data-label="สต็อกคงเหลือ">
                         <div className="inline-stock-editor">
+                          <button
+                            type="button"
+                            className="stock-step-btn"
+                            aria-label={`ลดสต็อก ${item.name} ทีละ ${formatNumber(step, 0)} ${item.base_unit}`}
+                            title={`ลดทีละ ${formatNumber(step, 0)} ${item.base_unit}`}
+                            disabled={isSaving || parsedDraft <= 0}
+                            onClick={() => stepStock(item, -1)}
+                          >
+                            −
+                          </button>
                           <input
                             type="number"
+                            inputMode="decimal"
                             min={0}
                             step="any"
                             aria-label={`สต็อกคงเหลือ ${item.name} (${item.base_unit})`}
                             value={draftVal}
-                            disabled={savingId === item.ingredient_id}
-                            onChange={(event) =>
+                            disabled={isSaving}
+                            onChange={(event) => {
+                              cancelPendingDebounce(item.ingredient_id);
                               setStockDrafts((prev) => ({
                                 ...prev,
                                 [item.ingredient_id]: event.target.value,
-                              }))
-                            }
+                              }));
+                            }}
                             onKeyDown={(event) => {
                               if (event.key === "Enter") {
                                 event.currentTarget.blur();
@@ -333,22 +434,33 @@ export function ShoppingPlanPanel({
                             }}
                             onBlur={() => void commitStock(item)}
                           />
+                          <button
+                            type="button"
+                            className="stock-step-btn"
+                            aria-label={`เพิ่มสต็อก ${item.name} ทีละ ${formatNumber(step, 0)} ${item.base_unit}`}
+                            title={`เพิ่มทีละ ${formatNumber(step, 0)} ${item.base_unit}`}
+                            disabled={isSaving}
+                            onClick={() => stepStock(item, 1)}
+                          >
+                            +
+                          </button>
                           <span className="unit-tag">{item.base_unit}</span>
                           {isDirty && (
                             <button
                               type="button"
                               className="stock-save-btn"
-                              disabled={savingId === item.ingredient_id}
+                              disabled={isSaving}
                               onMouseDown={(event) => event.preventDefault()}
                               onClick={() => void commitStock(item)}
                             >
-                              {savingId === item.ingredient_id ? "..." : "บันทึก"}
+                              {isSaving ? "..." : "บันทึก"}
                             </button>
                           )}
                         </div>
-                        {showFriendlyStock && (
-                          <div className="stock-helper">= {formatQuantity(parsedDraft, item.base_unit)}</div>
-                        )}
+                        <div className="stock-helper">
+                          {showFriendlyStock ? `= ${formatQuantity(parsedDraft, item.base_unit)} · ` : ""}
+                          ปุ่ม ±{formatNumber(step, 0)} {item.base_unit}
+                        </div>
                       </td>
 
                       <td className="order-cell" data-label="แนะนำให้ซื้อ">

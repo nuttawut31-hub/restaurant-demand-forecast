@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   createIngredient,
   deleteIngredient,
@@ -13,6 +13,7 @@ import {
   type MenuRecipe,
   type Overview,
   type ProcurementPlan,
+  type PromoMap,
   type RiskMode,
 } from "../api/client";
 import { RecipeManagerPanel } from "../components/RecipeManagerPanel";
@@ -22,12 +23,21 @@ type SubView = "plan" | "recipes";
 
 type Props = {
   overview: Overview;
+  promoMap: PromoMap;
+  onClearPromos: () => void;
   onDataChanged: () => Promise<void>;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
 };
 
-export function ProcurementPage({ overview, onDataChanged, onNotice, onError }: Props) {
+export function ProcurementPage({
+  overview,
+  promoMap,
+  onClearPromos,
+  onDataChanged,
+  onNotice,
+  onError,
+}: Props) {
   const [subView, setSubView] = useState<SubView>("plan");
   const [windowDays, setWindowDays] = useState(3);
   const [riskMode, setRiskMode] = useState<RiskMode>("balanced");
@@ -38,9 +48,12 @@ export function ProcurementPage({ overview, onDataChanged, onNotice, onError }: 
   const [loadingPlan, setLoadingPlan] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  const promoMapKey = useMemo(() => JSON.stringify(promoMap), [promoMap]);
+
   useEffect(() => {
     let active = true;
-    getProcurementPlan(windowDays, riskMode)
+    const parsedPromoMap = JSON.parse(promoMapKey) as PromoMap;
+    getProcurementPlan(windowDays, riskMode, parsedPromoMap)
       .then((data) => {
         if (!active) return;
         setPlan(data);
@@ -53,7 +66,7 @@ export function ProcurementPage({ overview, onDataChanged, onNotice, onError }: 
         if (active) setLoadingPlan(false);
       });
     return () => { active = false; };
-  }, [windowDays, riskMode, overview.active_dataset, overview.row_count, onError]);
+  }, [windowDays, riskMode, promoMapKey, overview.active_dataset, overview.row_count, onError]);
 
   useEffect(() => {
     let active = true;
@@ -82,7 +95,7 @@ export function ProcurementPage({ overview, onDataChanged, onNotice, onError }: 
 
   async function refreshAll(message?: string) {
     const [nextPlan, ingRes, recRes] = await Promise.all([
-      getProcurementPlan(windowDays, riskMode),
+      getProcurementPlan(windowDays, riskMode, promoMap),
       getIngredients(),
       getRecipes(),
     ]);
@@ -211,6 +224,8 @@ export function ProcurementPage({ overview, onDataChanged, onNotice, onError }: 
           loading={loadingPlan}
           windowDays={windowDays}
           riskMode={riskMode}
+          promoMap={promoMap}
+          onClearPromos={onClearPromos}
           onWindowChange={handleWindowChange}
           onRiskModeChange={handleRiskModeChange}
           onUpdateStock={handleUpdateStock}

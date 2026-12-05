@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
+import json
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, status
@@ -8,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from .analytics import ALLOWED_WASTE_WINDOWS, build_waste_summary
 from .data import DataValidationError, parse_csv_bytes
 from .forecast import build_overview, clear_forecast_cache, forecast_menu
 from .procurement import (
@@ -48,7 +51,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="Restaurant Prep Forecast",
     description="ตัวอย่างระบบพยากรณ์ยอดขาย สูตรอาหาร สต็อกคงเหลือ และวางแผนจัดซื้อสำหรับร้านอาหาร",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -73,6 +76,42 @@ async def validation_exception_handler(_: Request, exc: RequestValidationError) 
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
+def _parse_iso_date(value: str) -> str:
+    cleaned = value.strip()
+    try:
+        return date.fromisoformat(cleaned).isoformat()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"รูปแบบวันที่โปรโมชันไม่ถูกต้อง ({cleaned}) กรุณาใช้ YYYY-MM-DD",
+        ) from exc
+
+
+def _parse_promo_dates(raw: str | None) -> set[str]:
+    if not raw or not raw.strip():
+        return set()
+    return {_parse_iso_date(token) for token in raw.split(",") if token.strip()}
+
+
+def _parse_promo_map(raw: str | None) -> dict[str, set[str]]:
+    if not raw or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="รูปแบบ promo_map ต้องเป็น JSON object") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=422, detail="รูปแบบ promo_map ต้องเป็น object ของเมนูและรายการวันที่")
+    result: dict[str, set[str]] = {}
+    for menu_item, dates in parsed.items():
+        if not isinstance(menu_item, str) or not isinstance(dates, list):
+            raise HTTPException(status_code=422, detail="รูปแบบ promo_map ไม่ถูกต้อง")
+        valid_dates = {_parse_iso_date(str(item)) for item in dates if str(item).strip()}
+        if valid_dates:
+            result[menu_item] = valid_dates
+    return result
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -92,21 +131,42 @@ def overview() -> dict[str, Any]:
         is_sample_recipes=is_sample_recipes,
         revision=revision,
     )
-    return build_overview(
+    result = build_overview(
         frame,
         name,
         is_sample,
         revision=revision,
         procurement_summary=procurement_summary,
     )
+    result["waste_summary"] = build_waste_summary(frame, window="30")
+    return result
+
+
+@app.get("/api/analytics/waste")
+def get_waste_analytics(days: str = "30") -> dict[str, Any]:
+    if days not in ALLOWED_WASTE_WINDOWS:
+        raise HTTPException(status_code=422, detail="ช่วงเวลาวิเคราะห์ของเสียต้องเป็น 30, 90 หรือ all")
+    frame, _, _, _ = load_active_dataset()
+    return build_waste_summary(frame, window=days)
 
 
 @app.get("/api/forecast")
-def forecast(menu_item: str, horizon_days: int = 7) -> dict[str, Any]:
+def forecast(
+    menu_item: str,
+    horizon_days: int = 7,
+    promo_dates: str | None = None,
+) -> dict[str, Any]:
     if horizon_days < 1 or horizon_days > 30:
         raise HTTPException(status_code=422, detail="ช่วงคาดการณ์ต้องอยู่ระหว่าง 1 ถึง 30 วัน")
+    parsed_promos = _parse_promo_dates(promo_dates)
     frame, _, available_fields, is_sample = load_active_dataset()
-    response = forecast_menu(frame, menu_item, horizon_days, revision=get_dataset_revision())
+    response = forecast_menu(
+        frame,
+        menu_item,
+        horizon_days,
+        revision=get_dataset_revision(),
+        promo_dates=parsed_promos or None,
+    )
     response["is_sample"] = is_sample
     response["available_fields"] = available_fields
     return response
@@ -162,8 +222,15 @@ def _validate_plan_params(window_days: int, risk_mode: str) -> None:
 
 
 @app.get("/api/procurement/plan")
-def get_procurement_plan(window_days: int = 3, risk_mode: str = "balanced") -> dict[str, Any]:
+def get_procurement_plan(
+    window_days: int = 3,
+    risk_mode: str = "balanced",
+    promo_dates: str | None = None,
+    promo_map: str | None = None,
+) -> dict[str, Any]:
     _validate_plan_params(window_days, risk_mode)
+    parsed_promos = _parse_promo_dates(promo_dates)
+    parsed_map = _parse_promo_map(promo_map)
     frame, _, _, is_sample_sales = load_active_dataset()
     ingredients, is_sample_recipes = list_ingredients()
     recipe_map = load_recipe_map()
@@ -176,12 +243,21 @@ def get_procurement_plan(window_days: int = 3, risk_mode: str = "balanced") -> d
         is_sample_sales=is_sample_sales,
         is_sample_recipes=is_sample_recipes,
         revision=get_dataset_revision(),
+        promo_dates=parsed_promos or None,
+        promo_map=parsed_map or None,
     )
 
 
 @app.get("/api/procurement/plan.csv")
-def download_procurement_plan_csv(window_days: int = 3, risk_mode: str = "balanced") -> Response:
+def download_procurement_plan_csv(
+    window_days: int = 3,
+    risk_mode: str = "balanced",
+    promo_dates: str | None = None,
+    promo_map: str | None = None,
+) -> Response:
     _validate_plan_params(window_days, risk_mode)
+    parsed_promos = _parse_promo_dates(promo_dates)
+    parsed_map = _parse_promo_map(promo_map)
     frame, _, _, is_sample_sales = load_active_dataset()
     ingredients, is_sample_recipes = list_ingredients()
     recipe_map = load_recipe_map()
@@ -194,6 +270,8 @@ def download_procurement_plan_csv(window_days: int = 3, risk_mode: str = "balanc
         is_sample_sales=is_sample_sales,
         is_sample_recipes=is_sample_recipes,
         revision=get_dataset_revision(),
+        promo_dates=parsed_promos or None,
+        promo_map=parsed_map or None,
     )
     payload = render_plan_csv(plan)
     filename = f"shopping-list-{window_days}d-{risk_mode}.csv"

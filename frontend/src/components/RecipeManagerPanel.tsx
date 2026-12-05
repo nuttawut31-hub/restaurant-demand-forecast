@@ -58,6 +58,14 @@ function toFormState(item: Ingredient): IngredientFormState {
   };
 }
 
+function getRecipeStep(baseUnit: string | undefined, currentValue: number): number {
+  const unit = (baseUnit ?? "").trim();
+  if (unit === "กรัม" || unit === "มล.") {
+    return currentValue <= 20 ? 5 : 10;
+  }
+  return 1;
+}
+
 type RecipeEditorFormProps = {
   menu: MenuRecipe;
   ingredients: Ingredient[];
@@ -94,6 +102,20 @@ function RecipeEditorForm({ menu, ingredients, busy, onSaveRecipe }: RecipeEdito
         quantity_per_dish: "50",
       },
     ]);
+  }
+
+  function stepRecipeQty(rowKey: string, baseUnit: string | undefined, direction: -1 | 1) {
+    setRecipeRows((prev) =>
+      prev.map((item) => {
+        if (item.key !== rowKey) return item;
+        const current = Number(item.quantity_per_dish);
+        const safeCurrent = Number.isNaN(current) || current <= 0 ? 0 : current;
+        const step = getRecipeStep(baseUnit, safeCurrent);
+        const minVal = baseUnit === "กรัม" || baseUnit === "มล." ? 1 : 0.5;
+        const nextVal = Math.max(minVal, Math.round((safeCurrent + direction * step) * 100) / 100);
+        return { ...item, quantity_per_dish: String(nextVal) };
+      }),
+    );
   }
 
   async function handleRecipeSubmit(event: FormEvent) {
@@ -169,8 +191,17 @@ function RecipeEditorForm({ menu, ingredients, busy, onSaveRecipe }: RecipeEdito
                 </select>
 
                 <div className="recipe-qty-input">
+                  <button
+                    type="button"
+                    className="recipe-step-btn"
+                    aria-label={`ลดปริมาณ ${chosen?.name ?? "วัตถุดิบ"}`}
+                    onClick={() => stepRecipeQty(row.key, chosen?.base_unit, -1)}
+                  >
+                    −
+                  </button>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0.01"
                     step="any"
                     aria-label="ปริมาณต่อจาน"
@@ -183,6 +214,14 @@ function RecipeEditorForm({ menu, ingredients, busy, onSaveRecipe }: RecipeEdito
                       )
                     }
                   />
+                  <button
+                    type="button"
+                    className="recipe-step-btn"
+                    aria-label={`เพิ่มปริมาณ ${chosen?.name ?? "วัตถุดิบ"}`}
+                    onClick={() => stepRecipeQty(row.key, chosen?.base_unit, 1)}
+                  >
+                    +
+                  </button>
                   <span>{chosen?.base_unit ?? ""}/จาน</span>
                 </div>
 
@@ -433,6 +472,7 @@ export function RecipeManagerPanel({
                 <span>สต็อกคงเหลือ (หน่วยฐาน) *</span>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min={0}
                   step="any"
                   required
@@ -445,6 +485,7 @@ export function RecipeManagerPanel({
                 <span>ขนาดแพ็กสั่งซื้อ (หน่วยฐาน · เสริม)</span>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0.01"
                   step="any"
                   placeholder="เช่น 1000 สำหรับ 1 กก."
@@ -467,6 +508,7 @@ export function RecipeManagerPanel({
                 <span>ราคาต่อแพ็ก (บาท · เสริม)</span>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min={0}
                   step="any"
                   placeholder="เช่น 85"
@@ -479,6 +521,7 @@ export function RecipeManagerPanel({
                 <span>อายุการเก็บโดยประมาณ (วัน · เสริม)</span>
                 <input
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   step={1}
                   placeholder="เช่น 2 หรือ 3 วันสำหรับของสด"
