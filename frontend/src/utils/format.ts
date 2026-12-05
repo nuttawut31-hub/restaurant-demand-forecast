@@ -64,6 +64,13 @@ export function buildLineSummary(plan: ProcurementPlan): string {
     `ครัวพอดี · ใบสั่งซื้อวัตถุดิบ (${plan.window_days} วัน · โหมด${modeLabel})`,
     `ช่วงวันที่: ${rangeText}`,
   ];
+  const appliedPromos = plan.applied_promo_map ? Object.entries(plan.applied_promo_map) : [];
+  if (appliedPromos.length > 0) {
+    const promoSummary = appliedPromos
+      .map(([menu, dates]) => `${menu} (${dates.map(formatShortDate).join(", ")})`)
+      .join(" · ");
+    lines.push(`รวมวันจำลองโปรโมชัน: ${promoSummary}`);
+  }
 
   const toOrder = plan.items.filter((item) => item.status === "order");
   if (toOrder.length === 0) {

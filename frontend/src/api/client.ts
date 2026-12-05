@@ -1,4 +1,5 @@
 export type DateRange = { start: string; end: string };
+export type PromoMap = Record<string, string[]>;
 
 export type ForecastSummary = {
   menu_item: string;
@@ -30,6 +31,50 @@ export type ProcurementSummary = {
   is_sample_recipes: boolean;
 };
 
+export type WasteWindow = "30" | "90" | "all";
+
+export type WasteMenuStat = {
+  menu_item: string;
+  total_wasted_units: number;
+  avg_daily_wasted_units: number;
+  total_prepared_units: number | null;
+  waste_rate_pct: number | null;
+  total_waste_cost: number | null;
+  days_recorded: number;
+};
+
+export type WasteWeekdayStat = {
+  weekday: number;
+  label: string;
+  full_label: string;
+  days_count: number;
+  total_wasted_units: number;
+  avg_wasted_units: number;
+  total_waste_cost: number | null;
+};
+
+export type WasteSummary = {
+  available: boolean;
+  window: WasteWindow;
+  window_days: number | null;
+  date_range: DateRange | null;
+  waste_source: "units_wasted" | "derived_from_prepared" | "none";
+  has_prepared_data: boolean;
+  has_cost_data: boolean;
+  totals: {
+    total_wasted_units: number;
+    avg_daily_wasted_units: number;
+    total_prepared_units: number | null;
+    waste_rate_pct: number | null;
+    total_waste_cost: number | null;
+    observed_days: number;
+  } | null;
+  by_menu: WasteMenuStat[];
+  by_weekday: WasteWeekdayStat[];
+  highest_waste_weekday: WasteWeekdayStat | null;
+  notes: string[];
+};
+
 export type Overview = {
   active_dataset: string;
   is_sample: boolean;
@@ -42,15 +87,17 @@ export type Overview = {
   forecast_summary: ForecastSummary[];
   model_metrics: ModelMetrics;
   procurement_summary?: ProcurementSummary;
+  waste_summary?: WasteSummary;
 };
 
-export type HistoryPoint = { date: string; units_sold: number };
+export type HistoryPoint = { date: string; units_sold: number; promotion?: boolean };
 export type ForecastPoint = {
   date: string;
   predicted_units: number;
   lower_units: number;
   upper_units: number;
   prep_units: number;
+  promotion?: boolean;
 };
 
 export type ForecastMetrics = {
@@ -71,6 +118,8 @@ export type MenuForecast = {
   metrics: ForecastMetrics | null;
   model: string;
   limitations: string[];
+  has_promotion_history: boolean;
+  promo_dates: string[];
   is_sample: boolean;
   available_fields: string[];
 };
@@ -141,7 +190,7 @@ export type ProcurementItem = {
 export type MenuDemand = {
   menu_item: string;
   total_dishes: number | null;
-  daily_dishes: { date: string; dishes: number }[];
+  daily_dishes: { date: string; dishes: number; promotion?: boolean }[];
   has_recipe: boolean;
   has_forecast: boolean;
   limitation: string | null;
@@ -153,6 +202,7 @@ export type ProcurementPlan = {
   date_range: DateRange | null;
   is_sample_sales: boolean;
   is_sample_recipes: boolean;
+  applied_promo_map?: PromoMap;
   summary: {
     items_to_order_count: number;
     total_ingredients_count: number;
@@ -189,12 +239,34 @@ async function readJson<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
+function serializePromoMap(promoMap?: PromoMap): string | null {
+  if (!promoMap) return null;
+  const cleaned: PromoMap = {};
+  for (const [menu, dates] of Object.entries(promoMap)) {
+    const unique = Array.from(new Set(dates)).sort();
+    if (unique.length > 0) cleaned[menu] = unique;
+  }
+  return Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : null;
+}
+
 export async function getOverview(): Promise<Overview> {
   return readJson<Overview>(await fetch(API_ROOT + "/api/overview"));
 }
 
-export async function getForecast(menuItem: string, horizonDays = 7): Promise<MenuForecast> {
+export async function getWasteAnalytics(days: WasteWindow = "30"): Promise<WasteSummary> {
+  const query = new URLSearchParams({ days });
+  return readJson<WasteSummary>(await fetch(API_ROOT + "/api/analytics/waste?" + query.toString()));
+}
+
+export async function getForecast(
+  menuItem: string,
+  horizonDays = 7,
+  promoDates?: string[],
+): Promise<MenuForecast> {
   const query = new URLSearchParams({ menu_item: menuItem, horizon_days: String(horizonDays) });
+  if (promoDates && promoDates.length > 0) {
+    query.set("promo_dates", Array.from(new Set(promoDates)).sort().join(","));
+  }
   return readJson<MenuForecast>(await fetch(API_ROOT + "/api/forecast?" + query.toString()));
 }
 
@@ -213,13 +285,25 @@ export async function restoreSample(): Promise<{ active_dataset: string; row_cou
   return readJson(await fetch(API_ROOT + "/api/data/restore-sample", { method: "POST" }));
 }
 
-export async function getProcurementPlan(windowDays: number, riskMode: RiskMode): Promise<ProcurementPlan> {
+export async function getProcurementPlan(
+  windowDays: number,
+  riskMode: RiskMode,
+  promoMap?: PromoMap,
+): Promise<ProcurementPlan> {
   const query = new URLSearchParams({ window_days: String(windowDays), risk_mode: riskMode });
+  const serialized = serializePromoMap(promoMap);
+  if (serialized) query.set("promo_map", serialized);
   return readJson<ProcurementPlan>(await fetch(API_ROOT + "/api/procurement/plan?" + query.toString()));
 }
 
-export function getProcurementCsvUrl(windowDays: number, riskMode: RiskMode): string {
+export function getProcurementCsvUrl(
+  windowDays: number,
+  riskMode: RiskMode,
+  promoMap?: PromoMap,
+): string {
   const query = new URLSearchParams({ window_days: String(windowDays), risk_mode: riskMode });
+  const serialized = serializePromoMap(promoMap);
+  if (serialized) query.set("promo_map", serialized);
   return API_ROOT + "/api/procurement/plan.csv?" + query.toString();
 }
 

@@ -24,6 +24,7 @@ export function SalesChart({ history, forecast, label }: Props) {
 
   const actual = history.map((point) => point.units_sold);
   const projected = forecast.map((point) => point.predicted_units);
+  const hasPromoForecast = forecast.some((point) => point.promotion);
   const allValues = [...actual, ...forecast.flatMap((point) => [point.lower_units, point.upper_units])];
   const maximum = Math.max(10, ...allValues) * 1.15;
   const plotWidth = width - left - right;
@@ -59,6 +60,7 @@ export function SalesChart({ history, forecast, label }: Props) {
         <span><i className="legend-dot legend-actual" />ยอดขายจริง</span>
         <span><i className="legend-dot legend-forecast" />คาดการณ์</span>
         <span><i className="legend-band" />ช่วงที่เป็นไปได้</span>
+        {hasPromoForecast && <span><i className="legend-dot legend-promo" />วันจำลองโปรโมชัน</span>}
       </div>
       <svg className="sales-chart" viewBox={"0 0 " + width + " " + height} role="img" aria-label={"กราฟยอดขายจริงและยอดคาดการณ์ของ " + label}>
         {yTicks.map((tick) => (
@@ -73,7 +75,13 @@ export function SalesChart({ history, forecast, label }: Props) {
         {actual.length > 0 && <line x1={dividerX} x2={dividerX} y1={top} y2={height - bottom} className="chart-divider" />}
         {actual.length > 0 && <circle cx={x(actual.length - 1)} cy={y(actual[actual.length - 1])} r="5" className="chart-point-actual" />}
         {forecast.map((point, index) => (
-          <circle key={point.date} cx={x(actual.length + index)} cy={y(point.predicted_units)} r="4.5" className="chart-point-forecast" />
+          <circle
+            key={point.date}
+            cx={x(actual.length + index)}
+            cy={y(point.predicted_units)}
+            r={point.promotion ? "6.5" : "4.5"}
+            className={point.promotion ? "chart-point-promo" : "chart-point-forecast"}
+          />
         ))}
         <text x={left} y={height - 12} className="chart-axis">{dateLabel(actual.length ? history[0].date : forecast[0].date)}</text>
         {showMidLabel && midX != null && (

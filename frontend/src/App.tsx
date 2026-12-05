@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { getForecast, getOverview, restoreSample, uploadCsv, type MenuForecast, type Overview } from "./api/client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  getForecast,
+  getOverview,
+  restoreSample,
+  uploadCsv,
+  type MenuForecast,
+  type Overview,
+  type PromoMap,
+} from "./api/client";
 import { DataModelPage } from "./pages/DataModelPage";
 import { ForecastPage } from "./pages/ForecastPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -8,11 +16,11 @@ import { applyFontScale, readStoredFontScale, type FontScale } from "./utils/fon
 import "./App.css";
 
 type Page = "overview" | "forecast" | "procurement" | "data";
-const navigation: { id: Page; label: string; glyph: string }[] = [
-  { id: "overview", label: "ภาพรวม", glyph: "⌂" },
-  { id: "forecast", label: "คาดการณ์", glyph: "⌁" },
-  { id: "procurement", label: "วัตถุดิบและจัดซื้อ", glyph: "◫" },
-  { id: "data", label: "ข้อมูลและโมเดล", glyph: "▤" },
+const navigation: { id: Page; label: string; shortLabel: string; glyph: string }[] = [
+  { id: "overview", label: "ภาพรวม", shortLabel: "ภาพรวม", glyph: "⌂" },
+  { id: "forecast", label: "คาดการณ์", shortLabel: "คาดการณ์", glyph: "⌁" },
+  { id: "procurement", label: "วัตถุดิบและจัดซื้อ", shortLabel: "จัดซื้อ", glyph: "◫" },
+  { id: "data", label: "ข้อมูลและโมเดล", shortLabel: "ข้อมูล", glyph: "▤" },
 ];
 
 export default function App() {
@@ -21,6 +29,7 @@ export default function App() {
   const [forecast, setForecast] = useState<MenuForecast | null>(null);
   const [selectedItem, setSelectedItem] = useState("");
   const [horizonDays, setHorizonDays] = useState(7);
+  const [promoMap, setPromoMap] = useState<PromoMap>({});
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingForecast, setLoadingForecast] = useState(false);
   const [datasetVersion, setDatasetVersion] = useState(0);
@@ -30,9 +39,66 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [fontScale, setFontScale] = useState<FontScale>(() => readStoredFontScale());
 
+  const selectedPromoDates = useMemo(
+    () => (selectedItem ? promoMap[selectedItem] ?? [] : []),
+    [promoMap, selectedItem],
+  );
+  const selectedPromoKey = selectedPromoDates.join(",");
+
   function handleFontScaleChange(next: FontScale) {
     setFontScale(next);
     applyFontScale(next);
+  }
+
+  function handleToggleMenuPromo(menuItem: string, dateStr: string) {
+    setLoadingForecast(true);
+    setPromoMap((prev) => {
+      const current = new Set(prev[menuItem] ?? []);
+      if (current.has(dateStr)) {
+        current.delete(dateStr);
+      } else {
+        current.add(dateStr);
+      }
+      const next = { ...prev };
+      const sorted = Array.from(current).sort();
+      if (sorted.length > 0) {
+        next[menuItem] = sorted;
+      } else {
+        delete next[menuItem];
+      }
+      return next;
+    });
+  }
+
+  function handleToggleStorePromo(dateStr: string) {
+    if (!overview) return;
+    const allMenus = overview.forecast_summary.map((row) => row.menu_item);
+    setLoadingForecast(true);
+    setPromoMap((prev) => {
+      const everyMenuHasDate =
+        allMenus.length > 0 && allMenus.every((menu) => (prev[menu] ?? []).includes(dateStr));
+      const next: PromoMap = { ...prev };
+      for (const menu of allMenus) {
+        const set = new Set(next[menu] ?? []);
+        if (everyMenuHasDate) {
+          set.delete(dateStr);
+        } else {
+          set.add(dateStr);
+        }
+        const sorted = Array.from(set).sort();
+        if (sorted.length > 0) {
+          next[menu] = sorted;
+        } else {
+          delete next[menu];
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleClearPromos() {
+    setLoadingForecast(true);
+    setPromoMap({});
   }
 
   const loadOverview = useCallback(async () => {
@@ -66,12 +132,13 @@ export default function App() {
   useEffect(() => {
     if (!selectedItem) return;
     let active = true;
-    getForecast(selectedItem, horizonDays)
+    const promos = selectedPromoKey ? selectedPromoKey.split(",") : [];
+    getForecast(selectedItem, horizonDays, promos)
       .then((data) => { if (active) setForecast(data); })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "โหลดผลคาดการณ์ไม่ได้"); })
       .finally(() => { if (active) setLoadingForecast(false); });
     return () => { active = false; };
-  }, [selectedItem, horizonDays, overview?.active_dataset, datasetVersion]);
+  }, [selectedItem, horizonDays, selectedPromoKey, overview?.active_dataset, datasetVersion]);
 
   async function handleUpload(file: File) {
     setBusy(true);
@@ -80,6 +147,7 @@ export default function App() {
     try {
       const result = await uploadCsv(file);
       setForecast(null);
+      setPromoMap({});
       setLoadingForecast(true);
       await loadOverview();
       setDatasetVersion((v) => v + 1);
@@ -101,6 +169,7 @@ export default function App() {
     try {
       await restoreSample();
       setForecast(null);
+      setPromoMap({});
       setLoadingForecast(true);
       await loadOverview();
       setDatasetVersion((v) => v + 1);
@@ -127,12 +196,27 @@ export default function App() {
   function renderPage() {
     if (!overview) return null;
     if (page === "forecast") {
-      return <ForecastPage overview={overview} forecast={forecast} selectedItem={selectedItem} onSelectItem={selectItem} horizonDays={horizonDays} onHorizonChange={selectHorizon} />;
+      return (
+        <ForecastPage
+          overview={overview}
+          forecast={forecast}
+          selectedItem={selectedItem}
+          onSelectItem={selectItem}
+          horizonDays={horizonDays}
+          onHorizonChange={selectHorizon}
+          promoMap={promoMap}
+          onToggleMenuPromo={handleToggleMenuPromo}
+          onToggleStorePromo={handleToggleStorePromo}
+          onClearPromos={handleClearPromos}
+        />
+      );
     }
     if (page === "procurement") {
       return (
         <ProcurementPage
           overview={overview}
+          promoMap={promoMap}
+          onClearPromos={handleClearPromos}
           onDataChanged={loadOverview}
           onNotice={setNotice}
           onError={setError}
@@ -174,7 +258,8 @@ export default function App() {
               onClick={() => { setPage(item.id); setError(""); }}
             >
               <span className="nav-glyph" aria-hidden="true">{item.glyph}</span>
-              <span>{item.label}</span>
+              <span className="nav-label-full">{item.label}</span>
+              <span className="nav-label-short" aria-hidden="true">{item.shortLabel}</span>
               {page === item.id && <i />}
             </button>
           ))}

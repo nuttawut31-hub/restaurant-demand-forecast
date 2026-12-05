@@ -1,5 +1,7 @@
 import type { ForecastSummary, MenuForecast, Overview } from "../api/client";
+import { PosMenuSelector } from "../components/PosMenuSelector";
 import { SalesChart } from "../components/SalesChart";
+import { WasteAnalyticsSection } from "../components/WasteAnalyticsSection";
 import { RISK_MODE_META, formatBaht } from "../utils/format";
 
 type Props = {
@@ -19,19 +21,40 @@ function shortDate(value: string) {
   return new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value + "T00:00:00"));
 }
 
-function PrepList({ rows }: { rows: ForecastSummary[] }) {
+function PrepList({
+  rows,
+  selectedItem,
+  onSelectItem,
+}: {
+  rows: ForecastSummary[];
+  selectedItem: string;
+  onSelectItem: (item: string) => void;
+}) {
   return (
-    <div className="prep-list">
-      {rows.map((row) => (
-        <div className="prep-row" key={row.menu_item}>
-          <div className="prep-name"><span className="prep-indicator" /><span>{row.menu_item}</span></div>
-          {row.next_day_prep_units == null ? (
-            <span className="prep-insufficient">ข้อมูลยังไม่พอ</span>
-          ) : (
-            <strong>{number(row.next_day_prep_units)} <small>จาน</small></strong>
-          )}
-        </div>
-      ))}
+    <div className="prep-list" role="listbox" aria-label="เลือกเมนูจากสรุปสำหรับครัว">
+      {rows.map((row) => {
+        const isSelected = row.menu_item === selectedItem;
+        return (
+          <button
+            type="button"
+            role="option"
+            aria-selected={isSelected}
+            className={"prep-row prep-row-btn " + (isSelected ? "is-selected" : "")}
+            key={row.menu_item}
+            onClick={() => onSelectItem(row.menu_item)}
+          >
+            <div className="prep-name">
+              <span className="prep-indicator" />
+              <span>{row.menu_item}</span>
+            </div>
+            {row.next_day_prep_units == null ? (
+              <span className="prep-insufficient">ข้อมูลยังไม่พอ</span>
+            ) : (
+              <strong>{number(row.next_day_prep_units)} <small>จาน</small></strong>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -77,8 +100,12 @@ export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, o
             <div><p className="eyebrow">เตรียมอะไรบ้าง</p><h2>สรุปสำหรับครัว</h2></div>
             <span className="prep-count">{overview.forecast_summary.length} เมนู</span>
           </div>
-          <PrepList rows={overview.forecast_summary} />
-          <p className="prep-note">จำนวนนี้อิงจากยอดขายคาดการณ์รายจาน · ดูการแปลงเป็นวัตถุดิบและหักสต็อกได้ที่หน้า "วัตถุดิบและจัดซื้อ"</p>
+          <PrepList
+            rows={overview.forecast_summary}
+            selectedItem={selectedItem}
+            onSelectItem={onSelectItem}
+          />
+          <p className="prep-note">แตะชื่อเมนูเพื่อสลับดูกราฟและยอดเตรียมด้านซ้าย · ดูการแปลงเป็นวัตถุดิบได้ที่หน้า "วัตถุดิบและจัดซื้อ"</p>
         </div>
       </section>
 
@@ -120,15 +147,21 @@ export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, o
       <section className="chart-section">
         <div className="section-heading">
           <div><p className="eyebrow">ยอดขายและแนวโน้ม</p><h2>ดูรูปแบบของแต่ละเมนู</h2></div>
-          <div className="chart-controls">
-            <label className="visually-hidden" htmlFor="overview-menu">เลือกเมนู</label>
-            <select id="overview-menu" value={selectedItem} onChange={(event) => onSelectItem(event.target.value)}>
-              {overview.forecast_summary.map((row) => <option key={row.menu_item}>{row.menu_item}</option>)}
-            </select>
-          </div>
         </div>
+        <PosMenuSelector
+          items={overview.forecast_summary}
+          selectedItem={selectedItem}
+          onSelect={onSelectItem}
+          ariaLabel="เลือกเมนูเพื่อดูกราฟยอดขาย"
+        />
         {forecast ? <SalesChart history={forecast.history} forecast={forecast.forecast} label={forecast.menu_item} /> : <div className="chart-empty">กำลังโหลดแนวโน้มของเมนู...</div>}
       </section>
+
+      <WasteAnalyticsSection
+        key={`${overview.active_dataset}:${overview.row_count}:${overview.date_range.end}`}
+        initialSummary={overview.waste_summary}
+        onOpenProcurement={onOpenProcurement}
+      />
 
       <section className="model-note">
         <div className="model-note-mark">i</div>
