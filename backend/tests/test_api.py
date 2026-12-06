@@ -265,6 +265,57 @@ class ApiEndpointsTest(unittest.TestCase):
         self.assertEqual(res_empty.status_code, 200)
         self.assertFalse(res_empty.json()["available"])
 
+    def test_upload_inventory_auto_clear_preserve_and_reset_modes(self) -> None:
+        # 1) Uploading CSV from default sample state auto-clears sample ingredients & recipes
+        first_upload = self.client.post(
+            "/api/data/upload",
+            files={"file": ("store_a.csv", _build_csv_bytes(100), "text/csv")},
+        )
+        self.assertEqual(first_upload.status_code, 200)
+        self.assertTrue(first_upload.json()["inventory_cleared"])
+
+        ings_after_first = self.client.get("/api/ingredients").json()
+        self.assertFalse(ings_after_first["is_sample_recipes"])
+        self.assertEqual(ings_after_first["ingredients"], [])
+
+        # Add a custom ingredient and recipe for store A
+        created = self.client.post("/api/ingredients", json={
+            "name": "เส้นใหญ่",
+            "category": "fresh",
+            "base_unit": "กรัม",
+            "stock_on_hand": 2000,
+        })
+        self.assertEqual(created.status_code, 201)
+        ing_id = created.json()["ingredient"]["id"]
+        self.client.put("/api/recipes/ผัดซีอิ๊ว", json={
+            "items": [{"ingredient_id": ing_id, "quantity_per_dish": 150}],
+        })
+
+        # 2) Uploading updated sales with reset_inventory=false preserves custom inventory & recipes
+        second_upload = self.client.post(
+            "/api/data/upload",
+            data={"reset_inventory": "false"},
+            files={"file": ("store_a_v2.csv", _build_csv_bytes(105), "text/csv")},
+        )
+        self.assertEqual(second_upload.status_code, 200)
+        self.assertFalse(second_upload.json()["inventory_cleared"])
+        ings_after_second = self.client.get("/api/ingredients").json()
+        self.assertEqual([item["name"] for item in ings_after_second["ingredients"]], ["เส้นใหญ่"])
+
+        # 3) Uploading new store CSV with reset_inventory=true clears all custom ingredients & recipes
+        third_upload = self.client.post(
+            "/api/data/upload",
+            data={"reset_inventory": "true"},
+            files={"file": ("store_b.csv", _build_csv_bytes(100), "text/csv")},
+        )
+        self.assertEqual(third_upload.status_code, 200)
+        self.assertTrue(third_upload.json()["inventory_cleared"])
+        ings_after_third = self.client.get("/api/ingredients").json()
+        self.assertFalse(ings_after_third["is_sample_recipes"])
+        self.assertEqual(ings_after_third["ingredients"], [])
+        recipes_after_third = self.client.get("/api/recipes").json()
+        self.assertEqual(recipes_after_third["menus"][0]["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

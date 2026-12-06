@@ -13,10 +13,13 @@ const WINDOW_OPTIONS: { value: WasteWindow; label: string }[] = [
   { value: "all", label: "ทั้งหมด" },
 ];
 
+const TOP_MENU_LIMIT = 5;
+
 export function WasteAnalyticsSection({ initialSummary, onOpenProcurement }: Props) {
   const [windowChoice, setWindowChoice] = useState<WasteWindow>("30");
   const [summary, setSummary] = useState<WasteSummary | undefined>(initialSummary);
   const [loading, setLoading] = useState(false);
+  const [showAllMenus, setShowAllMenus] = useState(false);
 
   async function handleWindowChange(nextWindow: WasteWindow) {
     setWindowChoice(nextWindow);
@@ -43,6 +46,8 @@ export function WasteAnalyticsSection({ initialSummary, onOpenProcurement }: Pro
     1,
     ...summary.by_menu.map((row) => row.waste_rate_pct ?? row.total_wasted_units),
   );
+  const hasMoreMenus = summary.by_menu.length > TOP_MENU_LIMIT;
+  const visibleMenus = showAllMenus ? summary.by_menu : summary.by_menu.slice(0, TOP_MENU_LIMIT);
 
   return (
     <section className="waste-section" aria-label="วิเคราะห์ของเสียและต้นทุนสูญเปล่า">
@@ -126,7 +131,7 @@ export function WasteAnalyticsSection({ initialSummary, onOpenProcurement }: Pro
                 <span>เรียงตามอัตราของเสีย (Waste %)</span>
               </div>
               <div className="waste-menu-list">
-                {summary.by_menu.map((item, idx) => {
+                {visibleMenus.map((item, idx) => {
                   const metricVal = item.waste_rate_pct ?? item.total_wasted_units;
                   const pctWidth = Math.max(6, Math.round((metricVal / maxMenuMetric) * 100));
                   return (
@@ -160,6 +165,18 @@ export function WasteAnalyticsSection({ initialSummary, onOpenProcurement }: Pro
                   );
                 })}
               </div>
+              {hasMoreMenus && (
+                <button
+                  type="button"
+                  className="button-secondary waste-expand-btn"
+                  aria-expanded={showAllMenus}
+                  onClick={() => setShowAllMenus((prev) => !prev)}
+                >
+                  {showAllMenus
+                    ? "ย่อเหลือ 5 อันดับแรก ▴"
+                    : `ดูทั้งหมด (${summary.by_menu.length} เมนู) ▾`}
+                </button>
+              )}
             </div>
 
             <div className="waste-card">
@@ -184,6 +201,18 @@ export function WasteAnalyticsSection({ initialSummary, onOpenProcurement }: Pro
                   );
                 })}
               </div>
+              {hasMoreMenus && (
+                <button
+                  type="button"
+                  className="button-secondary waste-expand-btn"
+                  aria-expanded={showAllMenus}
+                  onClick={() => setShowAllMenus((prev) => !prev)}
+                >
+                  {showAllMenus
+                    ? "ย่อเหลือ 5 อันดับแรก ▴"
+                    : `ดูทั้งหมด (${summary.by_menu.length} เมนู) ▾`}
+                </button>
+              )}
             </div>
           </div>
 

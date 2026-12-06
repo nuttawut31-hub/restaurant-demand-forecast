@@ -6,6 +6,7 @@ import { RISK_MODE_META, formatBaht } from "../utils/format";
 
 type Props = {
   overview: Overview;
+  datasetVersion: number;
   forecast: MenuForecast | null;
   selectedItem: string;
   onSelectItem: (item: string) => void;
@@ -59,7 +60,7 @@ function PrepList({
   );
 }
 
-export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, onOpenForecast, onOpenProcurement }: Props) {
+export function OverviewPage({ overview, datasetVersion, forecast, selectedItem, onSelectItem, onOpenForecast, onOpenProcurement }: Props) {
   const firstForecast = forecast?.forecast[0];
   const proc = overview.procurement_summary;
   const modelWape = overview.model_metrics.wape;
@@ -158,7 +159,7 @@ export function OverviewPage({ overview, forecast, selectedItem, onSelectItem, o
       </section>
 
       <WasteAnalyticsSection
-        key={`${overview.active_dataset}:${overview.row_count}:${overview.date_range.end}`}
+        key={`${overview.active_dataset}:${overview.row_count}:${overview.date_range.end}:${datasetVersion}`}
         initialSummary={overview.waste_summary}
         onOpenProcurement={onOpenProcurement}
       />
