@@ -140,12 +140,12 @@ export default function App() {
     return () => { active = false; };
   }, [selectedItem, horizonDays, selectedPromoKey, overview?.active_dataset, datasetVersion]);
 
-  async function handleUpload(file: File) {
+  async function handleUpload(file: File, resetInventory = false) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const result = await uploadCsv(file);
+      const result = await uploadCsv(file, resetInventory);
       setForecast(null);
       setPromoMap({});
       setLoadingForecast(true);
@@ -153,7 +153,14 @@ export default function App() {
       setDatasetVersion((v) => v + 1);
       setPage("overview");
       const warnings = result.warnings.slice(0, 2).join(" · ");
-      setNotice("นำเข้า " + result.row_count.toLocaleString("th-TH") + " แถวแล้ว" + (warnings ? " · " + warnings : ""));
+      const resetNote = result.inventory_cleared ? " · ล้างสูตรและวัตถุดิบชุดเดิมแล้ว" : "";
+      setNotice(
+        "นำเข้า " +
+          result.row_count.toLocaleString("th-TH") +
+          " แถวแล้ว" +
+          resetNote +
+          (warnings ? " · " + warnings : ""),
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "นำเข้าไฟล์ไม่ได้");
     } finally {
@@ -215,6 +222,7 @@ export default function App() {
       return (
         <ProcurementPage
           overview={overview}
+          datasetVersion={datasetVersion}
           promoMap={promoMap}
           onClearPromos={handleClearPromos}
           onDataChanged={loadOverview}
@@ -229,6 +237,7 @@ export default function App() {
     return (
       <OverviewPage
         overview={overview}
+        datasetVersion={datasetVersion}
         forecast={forecast}
         selectedItem={selectedItem}
         onSelectItem={selectItem}

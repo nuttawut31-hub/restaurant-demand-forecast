@@ -5,7 +5,7 @@ from datetime import date
 import json
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -173,7 +173,10 @@ def forecast(
 
 
 @app.post("/api/data/upload")
-async def upload_csv(file: UploadFile = File(...)) -> dict[str, Any]:
+async def upload_csv(
+    file: UploadFile = File(...),
+    reset_inventory: bool = Form(False),
+) -> dict[str, Any]:
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=415, detail="กรุณาเลือกไฟล์ .csv")
     payload = await file.read()
@@ -184,7 +187,7 @@ async def upload_csv(file: UploadFile = File(...)) -> dict[str, Any]:
     except DataValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     name = file.filename.rsplit(".", 1)[0][:80] or "ข้อมูลที่อัปโหลด"
-    replace_dataset(frame, name, False)
+    inventory_cleared = replace_dataset(frame, name, False, reset_inventory=reset_inventory)
     clear_forecast_cache()
     dates = sorted(frame["date"].tolist())
     return {
@@ -192,6 +195,7 @@ async def upload_csv(file: UploadFile = File(...)) -> dict[str, Any]:
         "row_count": len(frame),
         "date_range": {"start": dates[0], "end": dates[-1]},
         "warnings": warnings,
+        "inventory_cleared": inventory_cleared,
     }
 
 

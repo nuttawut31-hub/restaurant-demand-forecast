@@ -99,6 +99,12 @@ def _seed_sample_inventory_in_connection(connection: sqlite3.Connection) -> None
     """, (_now_iso(),))
 
 
+def _clear_inventory_in_connection(connection: sqlite3.Connection) -> None:
+    connection.execute("DELETE FROM recipe_items")
+    connection.execute("DELETE FROM ingredients")
+    _mark_inventory_custom(connection)
+
+
 def _mark_inventory_custom(connection: sqlite3.Connection) -> None:
     connection.execute("""
         INSERT INTO inventory_meta (id, is_sample, updated_at)
@@ -185,14 +191,30 @@ def _replace_in_connection(connection: sqlite3.Connection, records: list[dict[st
     """, (name, int(is_sample), json.dumps(available_fields, ensure_ascii=False)))
 
 
-def replace_dataset(frame: pd.DataFrame, name: str, is_sample: bool = False) -> None:
-    """Replace active sales records while preserving existing ingredients and recipes."""
+def replace_dataset(
+    frame: pd.DataFrame,
+    name: str,
+    is_sample: bool = False,
+    reset_inventory: bool = False,
+) -> bool:
+    """Replace active sales records and optionally reset ingredients and recipes.
+
+    Automatically clears sample inventory when uploading a non-sample CSV so sample
+    ingredients/recipes do not mix with a user's own dataset.
+    """
     records = frame_to_records(frame)
     fields = frame.attrs.get("available_fields", ["date", "menu_item", "units_sold"])
+    inventory_cleared = False
     with connect() as connection:
         connection.execute("BEGIN")
         _replace_in_connection(connection, records, name, is_sample, fields)
+        meta_row = connection.execute("SELECT is_sample FROM inventory_meta WHERE id = 1").fetchone()
+        inventory_is_sample = bool(meta_row["is_sample"]) if meta_row is not None else False
+        if reset_inventory or (not is_sample and inventory_is_sample):
+            _clear_inventory_in_connection(connection)
+            inventory_cleared = True
     bump_dataset_revision()
+    return inventory_cleared
 
 
 def restore_sample() -> tuple[pd.DataFrame, str]:

@@ -270,14 +270,19 @@ export async function getForecast(
   return readJson<MenuForecast>(await fetch(API_ROOT + "/api/forecast?" + query.toString()));
 }
 
-export async function uploadCsv(file: File): Promise<{
+export async function uploadCsv(
+  file: File,
+  resetInventory = false,
+): Promise<{
   active_dataset: string;
   row_count: number;
   date_range: DateRange;
   warnings: string[];
+  inventory_cleared?: boolean;
 }> {
   const body = new FormData();
   body.append("file", file);
+  body.append("reset_inventory", resetInventory ? "true" : "false");
   return readJson(await fetch(API_ROOT + "/api/data/upload", { method: "POST", body }));
 }
 

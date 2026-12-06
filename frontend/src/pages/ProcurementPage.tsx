@@ -23,6 +23,7 @@ type SubView = "plan" | "recipes";
 
 type Props = {
   overview: Overview;
+  datasetVersion: number;
   promoMap: PromoMap;
   onClearPromos: () => void;
   onDataChanged: () => Promise<void>;
@@ -32,6 +33,7 @@ type Props = {
 
 export function ProcurementPage({
   overview,
+  datasetVersion,
   promoMap,
   onClearPromos,
   onDataChanged,
@@ -66,7 +68,7 @@ export function ProcurementPage({
         if (active) setLoadingPlan(false);
       });
     return () => { active = false; };
-  }, [windowDays, riskMode, promoMapKey, overview.active_dataset, overview.row_count, onError]);
+  }, [windowDays, riskMode, promoMapKey, overview.active_dataset, overview.row_count, datasetVersion, onError]);
 
   useEffect(() => {
     let active = true;
@@ -81,7 +83,7 @@ export function ProcurementPage({
         if (active) onError(reason instanceof Error ? reason.message : "โหลดข้อมูลสูตรและวัตถุดิบไม่ได้");
       });
     return () => { active = false; };
-  }, [overview.active_dataset, overview.row_count, onError]);
+  }, [overview.active_dataset, overview.row_count, datasetVersion, onError]);
 
   function handleWindowChange(days: number) {
     setLoadingPlan(true);

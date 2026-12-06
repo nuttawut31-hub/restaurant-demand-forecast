@@ -4,7 +4,7 @@ import { API_ROOT, type Overview } from "../api/client";
 type Props = {
   overview: Overview;
   busy: boolean;
-  onUpload: (file: File) => Promise<void>;
+  onUpload: (file: File, resetInventory: boolean) => Promise<void>;
   onRestore: () => Promise<void>;
 };
 
@@ -21,10 +21,13 @@ const schema = [
 export function DataModelPage({ overview, busy, onUpload, onRestore }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [resetInventory, setResetInventory] = useState(false);
+  const hasCustomInventory = overview.procurement_summary?.is_sample_recipes === false;
 
   async function accept(file?: File) {
     if (!file) return;
-    await onUpload(file);
+    await onUpload(file, resetInventory);
+    setResetInventory(false);
     if (input.current) input.current.value = "";
   }
 
@@ -77,6 +80,21 @@ export function DataModelPage({ overview, busy, onUpload, onRestore }: Props) {
             </button>
             <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={(event) => void accept(event.target.files?.[0]).catch(() => undefined)} />
           </div>
+          {hasCustomInventory ? (
+            <label className="upload-reset-option">
+              <input
+                type="checkbox"
+                checked={resetInventory}
+                disabled={busy}
+                onChange={(event) => setResetInventory(event.target.checked)}
+              />
+              <span>ล้างสูตรอาหารและวัตถุดิบเดิมทั้งหมด (ใช้เมื่อเปลี่ยนชุดข้อมูลร้านใหม่)</span>
+            </label>
+          ) : (
+            <p className="upload-auto-clear-note">
+              เมื่ออัปโหลดไฟล์ใหม่ ระบบจะล้างสูตรและวัตถุดิบตัวอย่างออกให้อัตโนมัติ
+            </p>
+          )}
           <a className="sample-download" href={API_ROOT + "/api/data/sample.csv"}>ดาวน์โหลด CSV ตัวอย่าง</a>
           <p className="data-storage-note">ระบบเก็บข้อมูลที่อัปโหลดไว้ในเครื่องนี้ จนกว่าจะเปลี่ยนชุดข้อมูล</p>
         </section>
