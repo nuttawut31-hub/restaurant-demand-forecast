@@ -8,6 +8,7 @@ import {
   saveMenuRecipe,
   updateIngredient,
   updateIngredientStock,
+  updateMenuBatchSize,
   type Ingredient,
   type IngredientInput,
   type MenuRecipe,
@@ -62,13 +63,26 @@ export function ProcurementPage({
         setIsSampleRecipes(data.is_sample_recipes);
       })
       .catch((reason: unknown) => {
-        if (active) onError(reason instanceof Error ? reason.message : "โหลดแผนจัดซื้อไม่ได้");
+        if (active)
+          onError(
+            reason instanceof Error ? reason.message : "โหลดแผนจัดซื้อไม่ได้",
+          );
       })
       .finally(() => {
         if (active) setLoadingPlan(false);
       });
-    return () => { active = false; };
-  }, [windowDays, riskMode, promoMapKey, overview.active_dataset, overview.row_count, datasetVersion, onError]);
+    return () => {
+      active = false;
+    };
+  }, [
+    windowDays,
+    riskMode,
+    promoMapKey,
+    overview.active_dataset,
+    overview.row_count,
+    datasetVersion,
+    onError,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -80,9 +94,16 @@ export function ProcurementPage({
         setIsSampleRecipes(ingRes.is_sample_recipes);
       })
       .catch((reason: unknown) => {
-        if (active) onError(reason instanceof Error ? reason.message : "โหลดข้อมูลสูตรและวัตถุดิบไม่ได้");
+        if (active)
+          onError(
+            reason instanceof Error
+              ? reason.message
+              : "โหลดข้อมูลสูตรและวัตถุดิบไม่ได้",
+          );
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [overview.active_dataset, overview.row_count, datasetVersion, onError]);
 
   function handleWindowChange(days: number) {
@@ -115,7 +136,9 @@ export function ProcurementPage({
       const res = await updateIngredientStock(ingredientId, stockOnHand);
       await refreshAll(`อัปเดตสต็อก "${res.ingredient.name}" แล้ว`);
     } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "อัปเดตสต็อกไม่สำเร็จ");
+      onError(
+        reason instanceof Error ? reason.message : "อัปเดตสต็อกไม่สำเร็จ",
+      );
     }
   }
 
@@ -128,6 +151,26 @@ export function ProcurementPage({
     try {
       await saveMenuRecipe(menuItem, items);
       await refreshAll(`บันทึกสูตร "${menuItem}" แล้ว`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateBatchSize(menuItem: string, batchSize: number) {
+    setBusy(true);
+    onError("");
+    try {
+      await updateMenuBatchSize(menuItem, batchSize);
+      await refreshAll(
+        `ตั้งค่าชุดเตรียม "${menuItem}" เป็นชุดละ ${batchSize} จานแล้ว`,
+      );
+    } catch (reason) {
+      onError(
+        reason instanceof Error
+          ? reason.message
+          : "บันทึกขนาดชุดเตรียมไม่สำเร็จ",
+      );
+      throw reason;
     } finally {
       setBusy(false);
     }
@@ -178,10 +221,15 @@ export function ProcurementPage({
           <p className="eyebrow">วัตถุดิบและจัดซื้อ</p>
           <h1>แปลงยอดขายเป็นใบสั่งซื้อของสด</h1>
           <p className="subheading">
-            คำนวณปริมาณวัตถุดิบจากสูตรอาหาร หักสต็อกคงเหลือ และแจ้งเตือนของสดที่ควรแบ่งซื้อ
+            คำนวณปริมาณวัตถุดิบจากสูตรอาหาร หักสต็อกคงเหลือ
+            และแจ้งเตือนของสดที่ควรแบ่งซื้อ
           </p>
         </div>
-        <div className={"dataset-pill " + (showSampleBadge ? "is-sample" : "is-uploaded")}>
+        <div
+          className={
+            "dataset-pill " + (showSampleBadge ? "is-sample" : "is-uploaded")
+          }
+        >
           <span className="status-dot" />
           {overview.is_sample && isSampleRecipes
             ? "ข้อมูลจำลอง (ยอดขาย + สูตร)"
@@ -193,7 +241,11 @@ export function ProcurementPage({
         </div>
       </section>
 
-      <div className="subnav-tabs" role="tablist" aria-label="มุมมองย่อยวัตถุดิบและจัดซื้อ">
+      <div
+        className="subnav-tabs"
+        role="tablist"
+        aria-label="มุมมองย่อยวัตถุดิบและจัดซื้อ"
+      >
         <button
           type="button"
           role="tab"
@@ -203,7 +255,9 @@ export function ProcurementPage({
         >
           แผนจัดซื้อและสต็อก
           {plan && plan.summary.items_to_order_count > 0 && (
-            <span className="subnav-badge">{plan.summary.items_to_order_count}</span>
+            <span className="subnav-badge">
+              {plan.summary.items_to_order_count}
+            </span>
           )}
         </button>
         <button
@@ -239,6 +293,7 @@ export function ProcurementPage({
           recipes={recipes}
           busy={busy}
           onSaveRecipe={handleSaveRecipe}
+          onUpdateBatchSize={handleUpdateBatchSize}
           onCreateIngredient={handleCreateIngredient}
           onUpdateIngredient={handleUpdateIngredient}
           onDeleteIngredient={handleDeleteIngredient}

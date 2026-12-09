@@ -75,6 +75,7 @@ def connect() -> Iterator[sqlite3.Connection]:
 def _seed_sample_inventory_in_connection(connection: sqlite3.Connection) -> None:
     connection.execute("DELETE FROM recipe_items")
     connection.execute("DELETE FROM ingredients")
+    connection.execute("DELETE FROM menu_settings")
     id_by_name: dict[str, int] = {}
     for item in SAMPLE_INGREDIENTS:
         cursor = connection.execute("""
@@ -102,6 +103,7 @@ def _seed_sample_inventory_in_connection(connection: sqlite3.Connection) -> None
 def _clear_inventory_in_connection(connection: sqlite3.Connection) -> None:
     connection.execute("DELETE FROM recipe_items")
     connection.execute("DELETE FROM ingredients")
+    connection.execute("DELETE FROM menu_settings")
     _mark_inventory_custom(connection)
 
 
@@ -162,6 +164,13 @@ def initialize() -> None:
                 quantity_per_dish REAL NOT NULL CHECK (quantity_per_dish > 0),
                 PRIMARY KEY (menu_item, ingredient_id),
                 FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS menu_settings (
+                menu_item TEXT PRIMARY KEY,
+                batch_size INTEGER NOT NULL DEFAULT 1 CHECK (batch_size >= 1),
+                updated_at TEXT NOT NULL
             )
         """)
         exists = connection.execute("SELECT 1 FROM dataset_meta WHERE id = 1").fetchone()
@@ -383,12 +392,14 @@ def load_recipe_map() -> dict[str, list[dict[str, Any]]]:
 def list_recipes(active_menu_items: list[str]) -> tuple[list[dict[str, Any]], bool]:
     recipe_map = load_recipe_map()
     is_sample = get_inventory_is_sample()
+    batch_sizes = get_menu_batch_sizes()
     active_set = set(active_menu_items)
     ordered_menus = sorted(active_set) + sorted(set(recipe_map.keys()) - active_set)
     menus = [
         {
             "menu_item": menu_item,
             "in_active_dataset": menu_item in active_set,
+            "batch_size": batch_sizes.get(menu_item, 1),
             "items": recipe_map.get(menu_item, []),
         }
         for menu_item in ordered_menus
@@ -441,4 +452,240 @@ def replace_menu_recipe(menu_item: str, items: list[dict[str, Any]]) -> dict[str
             }
             for row in rows
         ],
+    }
+
+
+def _ensure_initialized() -> None:
+    with connect() as connection:
+        exists = connection.execute("SELECT 1 FROM dataset_meta WHERE id = 1").fetchone()
+    if exists is None:
+        initialize()
+
+
+def _merge_available_fields(existing: list[str], additions: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for field in [*existing, *additions]:
+        if field not in seen:
+            seen.add(field)
+            merged.append(field)
+    return merged
+
+
+def get_menu_batch_sizes() -> dict[str, int]:
+    _ensure_initialized()
+    with connect() as connection:
+        rows = connection.execute("SELECT menu_item, batch_size FROM menu_settings").fetchall()
+    return {str(row["menu_item"]): int(row["batch_size"]) for row in rows}
+
+
+def update_menu_batch_size(menu_item: str, batch_size: int) -> dict[str, Any]:
+    cleaned_menu = menu_item.strip()
+    if not cleaned_menu:
+        raise StorageError("กรุณาระบุชื่อเมนู")
+    resolved_batch = int(batch_size)
+    if resolved_batch < 1:
+        raise StorageError("ขนาดชุดเตรียมขั้นต่ำต้องตั้งแต่ 1 จานขึ้นไป")
+    _ensure_initialized()
+    with connect() as connection:
+        connection.execute("""
+            INSERT INTO menu_settings (menu_item, batch_size, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(menu_item) DO UPDATE SET
+                batch_size = excluded.batch_size,
+                updated_at = excluded.updated_at
+        """, (cleaned_menu, resolved_batch, _now_iso()))
+    return {"menu_item": cleaned_menu, "batch_size": resolved_batch}
+
+
+def get_daily_sales(target_date: str) -> dict[str, Any]:
+    _ensure_initialized()
+    with connect() as connection:
+        meta = connection.execute("SELECT name, is_sample FROM dataset_meta WHERE id = 1").fetchone()
+        latest_row = connection.execute("SELECT MAX(date) AS latest_date FROM sales_records").fetchone()
+        active_rows = connection.execute(
+            "SELECT DISTINCT menu_item FROM sales_records ORDER BY menu_item"
+        ).fetchall()
+        day_rows = connection.execute("""
+            SELECT menu_item, units_sold, units_prepared, units_wasted, unit_cost, promotion
+            FROM sales_records
+            WHERE date = ?
+            ORDER BY menu_item
+        """, (target_date,)).fetchall()
+    assert meta is not None
+
+    by_menu = {str(row["menu_item"]): row for row in day_rows}
+    ordered_menus = sorted({str(row["menu_item"]) for row in active_rows} | set(by_menu.keys()))
+    entries = []
+    for menu_item in ordered_menus:
+        row = by_menu.get(menu_item)
+        entries.append({
+            "menu_item": menu_item,
+            "exists": row is not None,
+            "units_sold": float(row["units_sold"]) if row is not None else None,
+            "units_prepared": float(row["units_prepared"]) if (row is not None and row["units_prepared"] is not None) else None,
+            "units_wasted": float(row["units_wasted"]) if (row is not None and row["units_wasted"] is not None) else None,
+            "unit_cost": float(row["unit_cost"]) if (row is not None and row["unit_cost"] is not None) else None,
+            "promotion": bool(row["promotion"]) if (row is not None and row["promotion"] is not None) else False,
+        })
+
+    return {
+        "date": target_date,
+        "latest_date": str(latest_row["latest_date"]) if latest_row and latest_row["latest_date"] else None,
+        "active_dataset": str(meta["name"]),
+        "is_sample": bool(meta["is_sample"]),
+        "entries": entries,
+    }
+
+
+def upsert_daily_sales(target_date: str, entries: list[dict[str, Any]]) -> dict[str, Any]:
+    if not entries:
+        raise StorageError("กรุณากรอกข้อมูลอย่างน้อย 1 เมนู")
+    _ensure_initialized()
+    with connect() as connection:
+        connection.execute("BEGIN")
+        meta = connection.execute("SELECT available_fields FROM dataset_meta WHERE id = 1").fetchone()
+        assert meta is not None
+        existing_fields: list[str] = json.loads(meta["available_fields"])
+        existing_day_rows = connection.execute(
+            "SELECT menu_item FROM sales_records WHERE date = ?",
+            (target_date,),
+        ).fetchall()
+        existing_menus = {str(row["menu_item"]) for row in existing_day_rows}
+
+        inserted_count = 0
+        updated_count = 0
+        prepared_rows: list[dict[str, Any]] = []
+        extra_fields: list[str] = []
+
+        for entry in entries:
+            menu_item = str(entry["menu_item"]).strip()
+            if menu_item in existing_menus:
+                updated_count += 1
+            else:
+                inserted_count += 1
+                existing_menus.add(menu_item)
+
+            units_prepared = entry.get("units_prepared")
+            units_wasted = entry.get("units_wasted")
+            unit_cost = entry.get("unit_cost")
+            promotion = bool(entry.get("promotion", False))
+
+            if units_prepared is not None and "units_prepared" not in extra_fields:
+                extra_fields.append("units_prepared")
+            if units_wasted is not None and "units_wasted" not in extra_fields:
+                extra_fields.append("units_wasted")
+            if unit_cost is not None and "unit_cost" not in extra_fields:
+                extra_fields.append("unit_cost")
+            if promotion and "promotion" not in extra_fields:
+                extra_fields.append("promotion")
+
+            prepared_rows.append({
+                "date": target_date,
+                "menu_item": menu_item,
+                "units_sold": float(entry["units_sold"]),
+                "units_prepared": float(units_prepared) if units_prepared is not None else None,
+                "units_wasted": float(units_wasted) if units_wasted is not None else None,
+                "unit_cost": float(unit_cost) if unit_cost is not None else None,
+                "promotion": int(promotion),
+            })
+
+        connection.executemany("""
+            INSERT INTO sales_records
+            (date, menu_item, units_sold, units_prepared, units_wasted, unit_cost, promotion)
+            VALUES (:date, :menu_item, :units_sold, :units_prepared, :units_wasted, :unit_cost, :promotion)
+            ON CONFLICT(date, menu_item) DO UPDATE SET
+                units_sold = excluded.units_sold,
+                units_prepared = excluded.units_prepared,
+                units_wasted = excluded.units_wasted,
+                unit_cost = COALESCE(excluded.unit_cost, sales_records.unit_cost),
+                promotion = excluded.promotion
+        """, prepared_rows)
+
+        merged_fields = _merge_available_fields(existing_fields, extra_fields)
+        connection.execute("""
+            UPDATE dataset_meta
+            SET is_sample = 0, available_fields = ?
+            WHERE id = 1
+        """, (json.dumps(merged_fields, ensure_ascii=False),))
+
+        stats = connection.execute("""
+            SELECT COUNT(*) AS row_count, MIN(date) AS min_date, MAX(date) AS max_date
+            FROM sales_records
+        """).fetchone()
+    assert stats is not None
+    bump_dataset_revision()
+    return {
+        "date": target_date,
+        "saved_count": len(prepared_rows),
+        "inserted_count": inserted_count,
+        "updated_count": updated_count,
+        "row_count": int(stats["row_count"]),
+        "date_range": {"start": str(stats["min_date"]), "end": str(stats["max_date"])},
+    }
+
+
+def append_dataset(frame: pd.DataFrame, name: str | None = None) -> dict[str, Any]:
+    """Merge/append uploaded sales records into the active dataset by (date, menu_item)."""
+    records = frame_to_records(frame)
+    new_fields = frame.attrs.get("available_fields", ["date", "menu_item", "units_sold"])
+    _ensure_initialized()
+    with connect() as connection:
+        connection.execute("BEGIN")
+        meta = connection.execute("SELECT name, is_sample, available_fields FROM dataset_meta WHERE id = 1").fetchone()
+        assert meta is not None
+        existing_fields: list[str] = json.loads(meta["available_fields"])
+        existing_keys = {
+            (str(row["date"]), str(row["menu_item"]))
+            for row in connection.execute("SELECT date, menu_item FROM sales_records").fetchall()
+        }
+
+        inserted_count = 0
+        updated_count = 0
+        prepared_records: list[dict[str, Any]] = []
+        for record in records:
+            key = (str(record["date"]), str(record["menu_item"]))
+            if key in existing_keys:
+                updated_count += 1
+            else:
+                inserted_count += 1
+                existing_keys.add(key)
+            prepared_records.append({
+                **record,
+                "promotion": int(record["promotion"]) if record["promotion"] is not None else None,
+            })
+
+        connection.executemany("""
+            INSERT INTO sales_records
+            (date, menu_item, units_sold, units_prepared, units_wasted, unit_cost, promotion)
+            VALUES (:date, :menu_item, :units_sold, :units_prepared, :units_wasted, :unit_cost, :promotion)
+            ON CONFLICT(date, menu_item) DO UPDATE SET
+                units_sold = excluded.units_sold,
+                units_prepared = COALESCE(excluded.units_prepared, sales_records.units_prepared),
+                units_wasted = COALESCE(excluded.units_wasted, sales_records.units_wasted),
+                unit_cost = COALESCE(excluded.unit_cost, sales_records.unit_cost),
+                promotion = COALESCE(excluded.promotion, sales_records.promotion)
+        """, prepared_records)
+
+        merged_fields = _merge_available_fields(existing_fields, new_fields)
+        active_name = name if (bool(meta["is_sample"]) and name) else str(meta["name"])
+        connection.execute("""
+            UPDATE dataset_meta
+            SET name = ?, is_sample = 0, available_fields = ?
+            WHERE id = 1
+        """, (active_name, json.dumps(merged_fields, ensure_ascii=False)))
+
+        stats = connection.execute("""
+            SELECT COUNT(*) AS row_count, MIN(date) AS min_date, MAX(date) AS max_date
+            FROM sales_records
+        """).fetchone()
+    assert stats is not None
+    bump_dataset_revision()
+    return {
+        "active_dataset": active_name,
+        "row_count": int(stats["row_count"]),
+        "inserted_count": inserted_count,
+        "updated_count": updated_count,
+        "date_range": {"start": str(stats["min_date"]), "end": str(stats["max_date"])},
+        "inventory_cleared": False,
     }

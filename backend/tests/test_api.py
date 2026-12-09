@@ -316,6 +316,156 @@ class ApiEndpointsTest(unittest.TestCase):
         recipes_after_third = self.client.get("/api/recipes").json()
         self.assertEqual(recipes_after_third["menus"][0]["items"], [])
 
+    def test_daily_sales_entry_get_upsert_and_validation(self) -> None:
+        initial = self.client.get("/api/sales/daily", params={"target_date": "2026-12-01"})
+        self.assertEqual(initial.status_code, 200)
+        init_body = initial.json()
+        self.assertEqual(init_body["date"], "2026-12-01")
+        self.assertGreaterEqual(len(init_body["entries"]), 3)
+        latest_date = init_body["latest_date"]
+        self.assertIsNotNone(latest_date)
+
+        # Next day after latest_date -> insert new daily sales rows
+        next_day = (date.fromisoformat(latest_date) + timedelta(days=1)).isoformat()
+        save_res = self.client.post("/api/sales/daily", json={
+            "date": next_day,
+            "entries": [
+                {
+                    "menu_item": "ข้าวกะเพราไก่",
+                    "units_sold": 42,
+                    "units_prepared": 45,
+                    "units_wasted": 3,
+                    "promotion": True,
+                },
+                {
+                    "menu_item": "เมนูใหม่ปิดร้าน",
+                    "units_sold": 10,
+                },
+            ],
+        })
+        self.assertEqual(save_res.status_code, 200)
+        save_body = save_res.json()
+        self.assertEqual(save_body["inserted_count"], 2)
+        self.assertEqual(save_body["updated_count"], 0)
+        self.assertEqual(save_body["date_range"]["end"], next_day)
+
+        # Re-read existing day (which already has unit_cost on sample) and update without overwriting unit_cost
+        latest_existing = self.client.get("/api/sales/daily", params={"target_date": latest_date}).json()
+        existing_entry = next(e for e in latest_existing["entries"] if e["menu_item"] == "ข้าวกะเพราไก่")
+        self.assertTrue(existing_entry["exists"])
+        orig_cost = existing_entry["unit_cost"]
+
+        update_res = self.client.post("/api/sales/daily", json={
+            "date": latest_date,
+            "entries": [
+                {
+                    "menu_item": "ข้าวกะเพราไก่",
+                    "units_sold": 50,
+                    "units_prepared": 52,
+                    "units_wasted": 2,
+                    "promotion": False,
+                },
+            ],
+        })
+        self.assertEqual(update_res.status_code, 200)
+        self.assertEqual(update_res.json()["updated_count"], 1)
+
+        after_update = self.client.get("/api/sales/daily", params={"target_date": latest_date}).json()
+        updated_entry = next(e for e in after_update["entries"] if e["menu_item"] == "ข้าวกะเพราไก่")
+        self.assertEqual(updated_entry["units_sold"], 50.0)
+        self.assertEqual(updated_entry["unit_cost"], orig_cost)
+
+        # Validation failures (422)
+        self.assertEqual(self.client.get("/api/sales/daily", params={"target_date": "bad-date"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/sales/daily", json={"date": next_day, "entries": []}).status_code, 422)
+        self.assertEqual(self.client.post("/api/sales/daily", json={
+            "date": next_day,
+            "entries": [{"menu_item": "ผัดไทย", "units_sold": -1}],
+        }).status_code, 422)
+        self.assertEqual(self.client.post("/api/sales/daily", json={
+            "date": next_day,
+            "entries": [
+                {"menu_item": "ผัดไทย", "units_sold": 5},
+                {"menu_item": "ผัดไทย", "units_sold": 6},
+            ],
+        }).status_code, 422)
+
+    def test_menu_batch_size_settings_and_restore_reset(self) -> None:
+        settings_init = self.client.get("/api/menu-settings")
+        self.assertEqual(settings_init.status_code, 200)
+        self.assertEqual(settings_init.json()["batch_sizes"], {})
+
+        bad_batch = self.client.patch("/api/menu-settings/แกงเขียวหวาน", json={"batch_size": 0})
+        self.assertEqual(bad_batch.status_code, 422)
+
+        ok_batch = self.client.patch("/api/menu-settings/แกงเขียวหวาน", json={"batch_size": 10})
+        self.assertEqual(ok_batch.status_code, 200)
+        self.assertEqual(ok_batch.json()["setting"]["batch_size"], 10)
+
+        fc = self.client.get("/api/forecast", params={"menu_item": "แกงเขียวหวาน", "horizon_days": 7}).json()
+        self.assertEqual(fc["batch_size"], 10)
+        self.assertTrue(all(p["prep_units"] % 10 == 0 for p in fc["forecast"]))
+
+        ov = self.client.get("/api/overview").json()
+        curry_ov = next(m for m in ov["forecast_summary"] if m["menu_item"] == "แกงเขียวหวาน")
+        self.assertEqual(curry_ov["batch_size"], 10)
+        self.assertEqual(curry_ov["next_day_prep_units"] % 10, 0)
+
+        recipes = self.client.get("/api/recipes").json()
+        curry_rec = next(m for m in recipes["menus"] if m["menu_item"] == "แกงเขียวหวาน")
+        self.assertEqual(curry_rec["batch_size"], 10)
+
+        # restore-sample must reset batch_size settings
+        self.client.post("/api/data/restore-sample")
+        self.assertEqual(self.client.get("/api/menu-settings").json()["batch_sizes"], {})
+
+    def test_csv_upload_append_mode_preserves_history_and_inventory(self) -> None:
+        # Initial store upload (100 days starting 2026-01-01)
+        first_res = self.client.post(
+            "/api/data/upload",
+            files={"file": ("store_main.csv", _build_csv_bytes(100), "text/csv")},
+        )
+        self.assertEqual(first_res.status_code, 200)
+        self.client.post("/api/ingredients", json={
+            "name": "คะน้า",
+            "category": "fresh",
+            "base_unit": "กรัม",
+            "stock_on_hand": 500,
+        })
+
+        # Append overlapping day (2026-04-10, day index 99) + new day (2026-04-11)
+        append_csv = (
+            "date,menu_item,units_sold,units_prepared,units_wasted\n"
+            "2026-04-10,ผัดซีอิ๊ว,99,100,1\n"
+            "2026-04-11,ผัดซีอิ๊ว,40,42,2\n"
+        ).encode("utf-8")
+        append_res = self.client.post(
+            "/api/data/upload",
+            data={"mode": "append"},
+            files={"file": ("closing_april.csv", append_csv, "text/csv")},
+        )
+        self.assertEqual(append_res.status_code, 200)
+        append_body = append_res.json()
+        self.assertEqual(append_body["mode"], "append")
+        self.assertEqual(append_body["inserted_count"], 1)
+        self.assertEqual(append_body["updated_count"], 1)
+        self.assertEqual(append_body["row_count"], 101)
+        self.assertFalse(append_body["inventory_cleared"])
+        self.assertEqual(append_body["date_range"]["start"], "2026-01-01")
+        self.assertEqual(append_body["date_range"]["end"], "2026-04-11")
+
+        # Verify custom inventory survived append
+        ings = self.client.get("/api/ingredients").json()["ingredients"]
+        self.assertEqual([i["name"] for i in ings], ["คะน้า"])
+
+        # Verify invalid upload mode rejected
+        bad_mode = self.client.post(
+            "/api/data/upload",
+            data={"mode": "overwrite_all"},
+            files={"file": ("bad.csv", append_csv, "text/csv")},
+        )
+        self.assertEqual(bad_mode.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

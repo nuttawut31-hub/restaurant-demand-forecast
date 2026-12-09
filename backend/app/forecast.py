@@ -21,7 +21,14 @@ MIN_BUCKET_SAMPLES = 6
 MIN_ROLLING_TRAIN_DAYS = FEATURE_START + 45
 
 _MODEL_CACHE: dict[tuple[int, str], dict[str, Any]] = {}
-_FORECAST_CACHE: dict[tuple[int, str, int, tuple[str, ...]], dict[str, Any]] = {}
+_FORECAST_CACHE: dict[tuple[int, str, int, tuple[str, ...], int], dict[str, Any]] = {}
+
+
+def round_up_to_batch(units: float, batch_size: int = 1) -> int:
+    if units <= 0:
+        return 0
+    step = max(1, int(batch_size))
+    return int(ceil(units / step) * step)
 
 
 def clear_forecast_cache() -> None:
@@ -308,9 +315,15 @@ def forecast_menu(
     horizon_days: int = 7,
     revision: int | None = None,
     promo_dates: set[str] | None = None,
+    batch_size: int = 1,
 ) -> dict[str, Any]:
+    safe_batch_size = max(1, int(batch_size))
     normalized_promos = tuple(sorted(promo_dates)) if promo_dates else ()
-    cache_key = (revision, menu_item, horizon_days, normalized_promos) if revision is not None else None
+    cache_key = (
+        (revision, menu_item, horizon_days, normalized_promos, safe_batch_size)
+        if revision is not None
+        else None
+    )
     if cache_key is not None and cache_key in _FORECAST_CACHE:
         return deepcopy(_FORECAST_CACHE[cache_key])
 
@@ -318,6 +331,7 @@ def forecast_menu(
     if bundle["status"] == "missing":
         result: dict[str, Any] = {
             "menu_item": menu_item,
+            "batch_size": safe_batch_size,
             "history": [],
             "forecast": [],
             "metrics": None,
@@ -333,6 +347,7 @@ def forecast_menu(
     if bundle["status"] == "insufficient":
         result = {
             "menu_item": menu_item,
+            "batch_size": safe_batch_size,
             "history": [],
             "forecast": [],
             "metrics": None,
@@ -381,7 +396,7 @@ def forecast_menu(
             "predicted_units": round(prediction, 1),
             "lower_units": round(low, 1),
             "upper_units": round(high, 1),
-            "prep_units": max(0, int(ceil(prediction))),
+            "prep_units": round_up_to_batch(prediction, safe_batch_size),
             "promotion": is_promo,
         })
         recursive.append(prediction)
@@ -406,6 +421,7 @@ def forecast_menu(
     ]
     result = {
         "menu_item": menu_item,
+        "batch_size": safe_batch_size,
         "history": deepcopy(bundle["history"]),
         "forecast": predictions,
         "metrics": {key: evaluation[key] for key in metric_keys},
@@ -426,6 +442,7 @@ def forecast_all_menus(
     revision: int | None = None,
     promo_dates: set[str] | None = None,
     promo_map: dict[str, set[str]] | None = None,
+    batch_sizes: dict[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     menu_items = sorted(frame["menu_item"].unique().tolist())
     global_promos = promo_dates or set()
@@ -440,6 +457,7 @@ def forecast_all_menus(
             horizon_days,
             revision=revision,
             promo_dates=item_promos or None,
+            batch_size=(batch_sizes or {}).get(item, 1),
         )
     return results
 
@@ -450,11 +468,12 @@ def build_overview(
     is_sample: bool = False,
     revision: int | None = None,
     procurement_summary: dict[str, Any] | None = None,
+    batch_sizes: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     dates = pd.to_datetime(frame["date"])
     menu_items = sorted(frame["menu_item"].unique().tolist())
     available_fields = set(frame.attrs.get("available_fields", ["date", "menu_item", "units_sold"]))
-    forecasts = forecast_all_menus(frame, 7, revision=revision)
+    forecasts = forecast_all_menus(frame, 7, revision=revision, batch_sizes=batch_sizes)
     forecast_summary: list[dict[str, Any]] = []
     aggregate_actual = aggregate_error = aggregate_baseline_error = 0.0
     holdout_days = 0
@@ -465,6 +484,7 @@ def build_overview(
         points = result["forecast"]
         forecast_summary.append({
             "menu_item": item,
+            "batch_size": result.get("batch_size", 1),
             "next_day_prep_units": points[0]["prep_units"] if points else None,
             "next_7_days_units": round(sum(point["predicted_units"] for point in points), 1) if points else None,
             "limitations": result["limitations"],

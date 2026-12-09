@@ -244,6 +244,29 @@ class ProcurementBackendTest(unittest.TestCase):
         self.assertGreater(summary["items_to_order_count"], 0)
         self.assertTrue(summary["is_sample_recipes"])
 
+    def test_batch_size_rounding_preserves_risk_order_and_scales_ingredients(self) -> None:
+        storage.initialize()
+        base_plan = main.get_procurement_plan(window_days=3, risk_mode="balanced")
+        base_coconut = next(i for i in base_plan["items"] if i["name"] == "กะทิกล่อง")
+
+        storage.update_menu_batch_size("แกงเขียวหวาน", 10)
+        plan_lean = main.get_procurement_plan(window_days=3, risk_mode="lean")
+        plan_bal = main.get_procurement_plan(window_days=3, risk_mode="balanced")
+        plan_safe = main.get_procurement_plan(window_days=3, risk_mode="safe")
+
+        curry_demand = next(d for d in plan_bal["menu_demands"] if d["menu_item"] == "แกงเขียวหวาน")
+        self.assertEqual(curry_demand["batch_size"], 10)
+        for day in curry_demand["daily_dishes"]:
+            self.assertEqual(day["dishes"] % 10, 0)
+
+        bal_coconut = next(i for i in plan_bal["items"] if i["name"] == "กะทิกล่อง")
+        lean_coconut = next(i for i in plan_lean["items"] if i["name"] == "กะทิกล่อง")
+        safe_coconut = next(i for i in plan_safe["items"] if i["name"] == "กะทิกล่อง")
+
+        self.assertGreaterEqual(bal_coconut["required_quantity"], base_coconut["required_quantity"])
+        self.assertLessEqual(lean_coconut["required_quantity"], bal_coconut["required_quantity"])
+        self.assertLessEqual(bal_coconut["required_quantity"], safe_coconut["required_quantity"])
+
 
 if __name__ == "__main__":
     unittest.main()

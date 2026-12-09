@@ -7,7 +7,7 @@ from typing import Any
 
 import pandas as pd
 
-from .forecast import forecast_all_menus
+from .forecast import forecast_all_menus, round_up_to_batch
 
 ALLOWED_WINDOWS = (1, 3, 7)
 ALLOWED_RISK_MODES = ("lean", "balanced", "safe")
@@ -24,7 +24,7 @@ CATEGORY_LABELS = {
 }
 
 
-def target_dishes_for_point(point: dict[str, Any], risk_mode: str) -> int:
+def target_dishes_for_point(point: dict[str, Any], risk_mode: str, batch_size: int = 1) -> int:
     predicted = float(point["predicted_units"])
     upper = float(point["upper_units"])
     if risk_mode == "lean":
@@ -35,7 +35,7 @@ def target_dishes_for_point(point: dict[str, Any], risk_mode: str) -> int:
         demand = upper
     else:
         raise ValueError(f"Unsupported risk_mode: {risk_mode}")
-    return max(0, int(ceil(demand)))
+    return round_up_to_batch(demand, batch_size)
 
 
 def _pack_math(
@@ -82,6 +82,7 @@ def build_procurement_plan(
     revision: int | None = None,
     promo_dates: set[str] | None = None,
     promo_map: dict[str, set[str]] | None = None,
+    batch_sizes: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     if window_days not in ALLOWED_WINDOWS:
         raise ValueError("รอบจัดซื้อต้องเป็น 1, 3 หรือ 7 วัน")
@@ -94,6 +95,7 @@ def build_procurement_plan(
         revision=revision,
         promo_dates=promo_dates,
         promo_map=promo_map,
+        batch_sizes=batch_sizes,
     )
     active_menus = sorted(frame["menu_item"].unique().tolist())
 
@@ -119,10 +121,11 @@ def build_procurement_plan(
         if not has_recipe:
             menus_without_recipe.append(menu_item)
 
+        menu_batch_size = max(1, int((batch_sizes or {}).get(menu_item, 1)))
         daily_dishes = [
             {
                 "date": point["date"],
-                "dishes": target_dishes_for_point(point, risk_mode),
+                "dishes": target_dishes_for_point(point, risk_mode, batch_size=menu_batch_size),
                 "promotion": bool(point.get("promotion", False)),
             }
             for point in points
@@ -131,6 +134,7 @@ def build_procurement_plan(
 
         menu_demands.append({
             "menu_item": menu_item,
+            "batch_size": menu_batch_size,
             "total_dishes": total_dishes if has_forecast else None,
             "daily_dishes": daily_dishes,
             "has_recipe": has_recipe,
@@ -269,6 +273,7 @@ def build_procurement_summary(
     revision: int | None = None,
     window_days: int = 3,
     risk_mode: str = "balanced",
+    batch_sizes: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     plan = build_procurement_plan(
         frame,
@@ -279,6 +284,7 @@ def build_procurement_summary(
         is_sample_sales=is_sample_sales,
         is_sample_recipes=is_sample_recipes,
         revision=revision,
+        batch_sizes=batch_sizes,
     )
     summary = plan["summary"]
     return {

@@ -20,15 +20,24 @@ from .procurement import (
     build_procurement_summary,
     render_plan_csv,
 )
-from .schemas import IngredientPayload, RecipeUpdatePayload, StockUpdatePayload
+from .schemas import (
+    DailySalesPayload,
+    IngredientPayload,
+    MenuBatchSizePayload,
+    RecipeUpdatePayload,
+    StockUpdatePayload,
+)
 from .storage import (
     SAMPLE_PATH,
     ConflictError,
     NotFoundError,
     StorageError,
+    append_dataset,
     create_ingredient,
     delete_ingredient,
+    get_daily_sales,
     get_dataset_revision,
+    get_menu_batch_sizes,
     initialize,
     list_ingredients,
     list_recipes,
@@ -39,6 +48,8 @@ from .storage import (
     restore_sample,
     update_ingredient,
     update_ingredient_stock,
+    update_menu_batch_size,
+    upsert_daily_sales,
 )
 
 
@@ -51,7 +62,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="Restaurant Prep Forecast",
     description="ตัวอย่างระบบพยากรณ์ยอดขาย สูตรอาหาร สต็อกคงเหลือ และวางแผนจัดซื้อสำหรับร้านอาหาร",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -83,7 +94,7 @@ def _parse_iso_date(value: str) -> str:
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
-            detail=f"รูปแบบวันที่โปรโมชันไม่ถูกต้อง ({cleaned}) กรุณาใช้ YYYY-MM-DD",
+            detail=f"รูปแบบวันที่ไม่ถูกต้อง ({cleaned}) กรุณาใช้ YYYY-MM-DD",
         ) from exc
 
 
@@ -123,6 +134,7 @@ def overview() -> dict[str, Any]:
     revision = get_dataset_revision()
     ingredients, is_sample_recipes = list_ingredients()
     recipe_map = load_recipe_map()
+    batch_sizes = get_menu_batch_sizes()
     procurement_summary = build_procurement_summary(
         frame,
         ingredients,
@@ -130,6 +142,7 @@ def overview() -> dict[str, Any]:
         is_sample_sales=is_sample,
         is_sample_recipes=is_sample_recipes,
         revision=revision,
+        batch_sizes=batch_sizes,
     )
     result = build_overview(
         frame,
@@ -137,6 +150,7 @@ def overview() -> dict[str, Any]:
         is_sample,
         revision=revision,
         procurement_summary=procurement_summary,
+        batch_sizes=batch_sizes,
     )
     result["waste_summary"] = build_waste_summary(frame, window="30")
     return result
@@ -160,12 +174,14 @@ def forecast(
         raise HTTPException(status_code=422, detail="ช่วงคาดการณ์ต้องอยู่ระหว่าง 1 ถึง 30 วัน")
     parsed_promos = _parse_promo_dates(promo_dates)
     frame, _, available_fields, is_sample = load_active_dataset()
+    batch_sizes = get_menu_batch_sizes()
     response = forecast_menu(
         frame,
         menu_item,
         horizon_days,
         revision=get_dataset_revision(),
         promo_dates=parsed_promos or None,
+        batch_size=batch_sizes.get(menu_item, 1),
     )
     response["is_sample"] = is_sample
     response["available_fields"] = available_fields
@@ -176,7 +192,10 @@ def forecast(
 async def upload_csv(
     file: UploadFile = File(...),
     reset_inventory: bool = Form(False),
+    mode: str = Form("replace"),
 ) -> dict[str, Any]:
+    if mode not in ("replace", "append"):
+        raise HTTPException(status_code=422, detail="โหมดการนำเข้าไฟล์ต้องเป็น replace หรือ append")
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=415, detail="กรุณาเลือกไฟล์ .csv")
     payload = await file.read()
@@ -187,6 +206,14 @@ async def upload_csv(
     except DataValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     name = file.filename.rsplit(".", 1)[0][:80] or "ข้อมูลที่อัปโหลด"
+    if mode == "append":
+        append_res = append_dataset(frame, name)
+        clear_forecast_cache()
+        return {
+            **append_res,
+            "mode": "append",
+            "warnings": warnings,
+        }
     inventory_cleared = replace_dataset(frame, name, False, reset_inventory=reset_inventory)
     clear_forecast_cache()
     dates = sorted(frame["date"].tolist())
@@ -196,7 +223,41 @@ async def upload_csv(
         "date_range": {"start": dates[0], "end": dates[-1]},
         "warnings": warnings,
         "inventory_cleared": inventory_cleared,
+        "mode": "replace",
     }
+
+
+@app.get("/api/sales/daily")
+def api_get_daily_sales(target_date: str | None = None) -> dict[str, Any]:
+    resolved_date = _parse_iso_date(target_date) if target_date else date.today().isoformat()
+    return get_daily_sales(resolved_date)
+
+
+@app.post("/api/sales/daily")
+def api_save_daily_sales(payload: DailySalesPayload) -> dict[str, Any]:
+    try:
+        result = upsert_daily_sales(
+            payload.date,
+            [entry.model_dump() for entry in payload.entries],
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    clear_forecast_cache()
+    return result
+
+
+@app.get("/api/menu-settings")
+def api_get_menu_settings() -> dict[str, Any]:
+    return {"batch_sizes": get_menu_batch_sizes()}
+
+
+@app.patch("/api/menu-settings/{menu_item}")
+def api_update_menu_batch_size(menu_item: str, payload: MenuBatchSizePayload) -> dict[str, Any]:
+    try:
+        setting = update_menu_batch_size(menu_item, payload.batch_size)
+    except StorageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"setting": setting}
 
 
 @app.post("/api/data/restore-sample")
@@ -238,6 +299,7 @@ def get_procurement_plan(
     frame, _, _, is_sample_sales = load_active_dataset()
     ingredients, is_sample_recipes = list_ingredients()
     recipe_map = load_recipe_map()
+    batch_sizes = get_menu_batch_sizes()
     return build_procurement_plan(
         frame,
         ingredients,
@@ -249,6 +311,7 @@ def get_procurement_plan(
         revision=get_dataset_revision(),
         promo_dates=parsed_promos or None,
         promo_map=parsed_map or None,
+        batch_sizes=batch_sizes,
     )
 
 
@@ -265,6 +328,7 @@ def download_procurement_plan_csv(
     frame, _, _, is_sample_sales = load_active_dataset()
     ingredients, is_sample_recipes = list_ingredients()
     recipe_map = load_recipe_map()
+    batch_sizes = get_menu_batch_sizes()
     plan = build_procurement_plan(
         frame,
         ingredients,
@@ -276,6 +340,7 @@ def download_procurement_plan_csv(
         revision=get_dataset_revision(),
         promo_dates=parsed_promos or None,
         promo_map=parsed_map or None,
+        batch_sizes=batch_sizes,
     )
     payload = render_plan_csv(plan)
     filename = f"shopping-list-{window_days}d-{risk_mode}.csv"

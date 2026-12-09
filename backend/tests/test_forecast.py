@@ -160,6 +160,21 @@ class ForecastModuleTest(unittest.TestCase):
         self.assertLessEqual(widths[0], widths[1])
         self.assertLessEqual(widths[1], widths[2])
 
+    def test_round_up_to_batch_and_forecast_batch_size(self) -> None:
+        self.assertEqual(forecast.round_up_to_batch(0.0, 10), 0)
+        self.assertEqual(forecast.round_up_to_batch(20.0, 10), 20)
+        self.assertEqual(forecast.round_up_to_batch(20.1, 10), 30)
+        self.assertEqual(forecast.round_up_to_batch(14.2, 1), 15)
+
+        frame = make_sample_frame(end_date=date(2026, 5, 1))
+        base = forecast.forecast_menu(frame, "แกงเขียวหวาน", horizon_days=7, revision=30, batch_size=1)
+        batched = forecast.forecast_menu(frame, "แกงเขียวหวาน", horizon_days=7, revision=30, batch_size=10)
+        self.assertEqual(base["batch_size"], 1)
+        self.assertEqual(batched["batch_size"], 10)
+        for point in batched["forecast"]:
+            self.assertEqual(point["prep_units"] % 10, 0)
+            self.assertGreaterEqual(point["prep_units"], point["predicted_units"])
+
 
 if __name__ == "__main__":
     unittest.main()

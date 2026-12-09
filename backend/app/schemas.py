@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date as dt_date
 import math
 from typing import Literal
 
@@ -135,3 +136,91 @@ class RecipeUpdatePayload(BaseModel):
                 raise ValueError("มีวัตถุดิบซ้ำกันในสูตรเดียวกัน กรุณารวมเป็นรายการเดียว")
             seen.add(item.ingredient_id)
         return self
+
+
+class DailySalesEntryPayload(BaseModel):
+    menu_item: str
+    units_sold: float
+    units_prepared: float | None = None
+    units_wasted: float | None = None
+    unit_cost: float | None = None
+    promotion: bool = False
+
+    @field_validator("menu_item")
+    @classmethod
+    def validate_menu_item(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("กรุณาระบุชื่อเมนู")
+        if len(cleaned) > 80:
+            raise ValueError("ชื่อเมนูต้องไม่เกิน 80 ตัวอักษร")
+        return cleaned
+
+    @field_validator("units_sold")
+    @classmethod
+    def validate_units_sold(cls, value: float) -> float:
+        _check_finite(value, "จำนวนที่ขายได้")
+        if value < 0:
+            raise ValueError("จำนวนที่ขายได้ต้องไม่ติดลบ")
+        return float(value)
+
+    @field_validator("units_prepared")
+    @classmethod
+    def validate_units_prepared(cls, value: float | None) -> float | None:
+        _check_finite(value, "จำนวนที่เตรียม")
+        if value is not None and value < 0:
+            raise ValueError("จำนวนที่เตรียมต้องไม่ติดลบ")
+        return float(value) if value is not None else None
+
+    @field_validator("units_wasted")
+    @classmethod
+    def validate_units_wasted(cls, value: float | None) -> float | None:
+        _check_finite(value, "จำนวนที่เหลือหรือทิ้ง")
+        if value is not None and value < 0:
+            raise ValueError("จำนวนที่เหลือหรือทิ้งต้องไม่ติดลบ")
+        return float(value) if value is not None else None
+
+    @field_validator("unit_cost")
+    @classmethod
+    def validate_unit_cost(cls, value: float | None) -> float | None:
+        _check_finite(value, "ต้นทุนต่อหน่วย")
+        if value is not None and value < 0:
+            raise ValueError("ต้นทุนต่อหน่วยต้องไม่ติดลบ")
+        return float(value) if value is not None else None
+
+
+class DailySalesPayload(BaseModel):
+    date: str
+    entries: list[DailySalesEntryPayload]
+
+    @field_validator("date")
+    @classmethod
+    def validate_date(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            return dt_date.fromisoformat(cleaned).isoformat()
+        except ValueError as exc:
+            raise ValueError("รูปแบบวันที่ไม่ถูกต้อง กรุณาใช้ YYYY-MM-DD") from exc
+
+    @model_validator(mode="after")
+    def validate_entries(self) -> "DailySalesPayload":
+        if not self.entries:
+            raise ValueError("กรุณากรอกยอดขายอย่างน้อย 1 เมนู")
+        seen: set[str] = set()
+        for entry in self.entries:
+            normalized = entry.menu_item.strip().lower()
+            if normalized in seen:
+                raise ValueError("มีชื่อเมนูซ้ำกันในวันเดียวกัน กรุณาตรวจสอบอีกครั้ง")
+            seen.add(normalized)
+        return self
+
+
+class MenuBatchSizePayload(BaseModel):
+    batch_size: int
+
+    @field_validator("batch_size")
+    @classmethod
+    def validate_batch_size(cls, value: int) -> int:
+        if value < 1 or value > 500:
+            raise ValueError("ขนาดชุดเตรียมขั้นต่ำต้องอยู่ระหว่าง 1 ถึง 500 จาน")
+        return int(value)

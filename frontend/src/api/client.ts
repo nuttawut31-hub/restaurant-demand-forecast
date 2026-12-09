@@ -3,6 +3,7 @@ export type PromoMap = Record<string, string[]>;
 
 export type ForecastSummary = {
   menu_item: string;
+  batch_size?: number;
   next_day_prep_units: number | null;
   next_7_days_units: number | null;
   limitations: string[];
@@ -113,6 +114,7 @@ export type ForecastMetrics = {
 
 export type MenuForecast = {
   menu_item: string;
+  batch_size?: number;
   history: HistoryPoint[];
   forecast: ForecastPoint[];
   metrics: ForecastMetrics | null;
@@ -148,6 +150,7 @@ export type RecipeLine = {
 export type MenuRecipe = {
   menu_item: string;
   in_active_dataset: boolean;
+  batch_size?: number;
   items: RecipeLine[];
 };
 
@@ -189,6 +192,7 @@ export type ProcurementItem = {
 
 export type MenuDemand = {
   menu_item: string;
+  batch_size?: number;
   total_dishes: number | null;
   daily_dishes: { date: string; dishes: number; promotion?: boolean }[];
   has_recipe: boolean;
@@ -218,6 +222,54 @@ export type ProcurementPlan = {
     menus_without_recipe: string[];
     menus_insufficient_history: string[];
   };
+};
+
+export type UploadMode = "replace" | "append";
+
+export type UploadCsvResult = {
+  active_dataset: string;
+  row_count: number;
+  date_range: DateRange;
+  warnings: string[];
+  inventory_cleared?: boolean;
+  mode?: UploadMode;
+  inserted_count?: number;
+  updated_count?: number;
+};
+
+export type DailySalesEntry = {
+  menu_item: string;
+  exists: boolean;
+  units_sold: number | null;
+  units_prepared: number | null;
+  units_wasted: number | null;
+  unit_cost: number | null;
+  promotion: boolean;
+};
+
+export type DailySalesResponse = {
+  date: string;
+  latest_date: string | null;
+  active_dataset: string;
+  is_sample: boolean;
+  entries: DailySalesEntry[];
+};
+
+export type DailySalesSaveEntry = {
+  menu_item: string;
+  units_sold: number;
+  units_prepared?: number | null;
+  units_wasted?: number | null;
+  promotion: boolean;
+};
+
+export type DailySalesSaveResult = {
+  date: string;
+  saved_count: number;
+  inserted_count: number;
+  updated_count: number;
+  row_count: number;
+  date_range: DateRange;
 };
 
 export const API_ROOT = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
@@ -273,17 +325,44 @@ export async function getForecast(
 export async function uploadCsv(
   file: File,
   resetInventory = false,
-): Promise<{
-  active_dataset: string;
-  row_count: number;
-  date_range: DateRange;
-  warnings: string[];
-  inventory_cleared?: boolean;
-}> {
+  mode: UploadMode = "replace",
+): Promise<UploadCsvResult> {
   const body = new FormData();
   body.append("file", file);
   body.append("reset_inventory", resetInventory ? "true" : "false");
-  return readJson(await fetch(API_ROOT + "/api/data/upload", { method: "POST", body }));
+  body.append("mode", mode);
+  return readJson<UploadCsvResult>(await fetch(API_ROOT + "/api/data/upload", { method: "POST", body }));
+}
+
+export async function getDailySales(targetDate?: string): Promise<DailySalesResponse> {
+  const query = targetDate ? "?" + new URLSearchParams({ target_date: targetDate }).toString() : "";
+  return readJson<DailySalesResponse>(await fetch(API_ROOT + "/api/sales/daily" + query));
+}
+
+export async function saveDailySales(payload: {
+  date: string;
+  entries: DailySalesSaveEntry[];
+}): Promise<DailySalesSaveResult> {
+  return readJson<DailySalesSaveResult>(
+    await fetch(API_ROOT + "/api/sales/daily", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+}
+
+export async function updateMenuBatchSize(
+  menuItem: string,
+  batchSize: number,
+): Promise<{ setting: { menu_item: string; batch_size: number } }> {
+  return readJson(
+    await fetch(API_ROOT + "/api/menu-settings/" + encodeURIComponent(menuItem), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ batch_size: batchSize }),
+    }),
+  );
 }
 
 export async function restoreSample(): Promise<{ active_dataset: string; row_count: number }> {

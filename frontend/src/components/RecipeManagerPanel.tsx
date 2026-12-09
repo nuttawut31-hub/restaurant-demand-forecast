@@ -11,7 +11,11 @@ type Props = {
   ingredients: Ingredient[];
   recipes: MenuRecipe[];
   busy: boolean;
-  onSaveRecipe: (menuItem: string, items: { ingredient_id: number; quantity_per_dish: number }[]) => Promise<void>;
+  onSaveRecipe: (
+    menuItem: string,
+    items: { ingredient_id: number; quantity_per_dish: number }[],
+  ) => Promise<void>;
+  onUpdateBatchSize: (menuItem: string, batchSize: number) => Promise<void>;
   onCreateIngredient: (input: IngredientInput) => Promise<void>;
   onUpdateIngredient: (id: number, input: IngredientInput) => Promise<void>;
   onDeleteIngredient: (id: number) => Promise<void>;
@@ -35,6 +39,7 @@ type IngredientFormState = {
 };
 
 const QUICK_UNITS = ["กรัม", "มล.", "ฟอง", "ชิ้น", "กก."];
+const QUICK_BATCH_SIZES = [1, 5, 10, 20];
 
 const EMPTY_FORM: IngredientFormState = {
   name: "",
@@ -56,11 +61,15 @@ function toFormState(item: Ingredient): IngredientFormState {
     pack_size: item.pack_size == null ? "" : String(item.pack_size),
     pack_label: item.pack_label ?? "",
     pack_cost: item.pack_cost == null ? "" : String(item.pack_cost),
-    shelf_life_days: item.shelf_life_days == null ? "" : String(item.shelf_life_days),
+    shelf_life_days:
+      item.shelf_life_days == null ? "" : String(item.shelf_life_days),
   };
 }
 
-function getRecipeStep(baseUnit: string | undefined, currentValue: number): number {
+function getRecipeStep(
+  baseUnit: string | undefined,
+  currentValue: number,
+): number {
   const unit = (baseUnit ?? "").trim();
   if (unit === "กรัม" || unit === "มล.") {
     return currentValue <= 20 ? 5 : 10;
@@ -72,7 +81,11 @@ type RecipeEditorFormProps = {
   menu: MenuRecipe;
   ingredients: Ingredient[];
   busy: boolean;
-  onSaveRecipe: (menuItem: string, items: { ingredient_id: number; quantity_per_dish: number }[]) => Promise<void>;
+  onSaveRecipe: (
+    menuItem: string,
+    items: { ingredient_id: number; quantity_per_dish: number }[],
+  ) => Promise<void>;
+  onUpdateBatchSize: (menuItem: string, batchSize: number) => Promise<void>;
   onQuickAddIngredient: () => void;
 };
 
@@ -81,8 +94,14 @@ function RecipeEditorForm({
   ingredients,
   busy,
   onSaveRecipe,
+  onUpdateBatchSize,
   onQuickAddIngredient,
 }: RecipeEditorFormProps) {
+  const savedBatchSize = menu.batch_size ?? 1;
+  const [batchDraft, setBatchDraft] = useState<string>(() =>
+    String(savedBatchSize),
+  );
+  const [savingBatch, setSavingBatch] = useState(false);
   const [recipeRows, setRecipeRows] = useState<DraftRecipeRow[]>(() =>
     menu.items.map((line, index) => ({
       key: `${menu.menu_item}-${line.ingredient_id}-${index}`,
@@ -93,13 +112,56 @@ function RecipeEditorForm({
   const [recipeError, setRecipeError] = useState("");
   const [savingRecipe, setSavingRecipe] = useState(false);
 
-  const ingredientById = new Map(ingredients.map((item) => [String(item.id), item]));
+  const ingredientById = new Map(
+    ingredients.map((item) => [String(item.id), item]),
+  );
+  const parsedBatch = Number(batchDraft);
+  const isBatchValid =
+    batchDraft.trim() !== "" &&
+    Number.isInteger(parsedBatch) &&
+    parsedBatch >= 1 &&
+    parsedBatch <= 500;
+  const isBatchDirty = isBatchValid && parsedBatch !== savedBatchSize;
+
+  function stepBatch(delta: number) {
+    const base =
+      Number.isInteger(parsedBatch) && parsedBatch >= 1
+        ? parsedBatch
+        : savedBatchSize;
+    const nextVal = Math.min(500, Math.max(1, base + delta));
+    setBatchDraft(String(nextVal));
+    setRecipeError("");
+  }
+
+  async function handleBatchSave() {
+    setRecipeError("");
+    if (!isBatchValid) {
+      setRecipeError(
+        "ขนาดชุดเตรียมขั้นต่ำต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง 500 จาน",
+      );
+      return;
+    }
+    setSavingBatch(true);
+    try {
+      await onUpdateBatchSize(menu.menu_item, parsedBatch);
+    } catch (reason) {
+      setRecipeError(
+        reason instanceof Error
+          ? reason.message
+          : "บันทึกขนาดชุดเตรียมไม่สำเร็จ",
+      );
+    } finally {
+      setSavingBatch(false);
+    }
+  }
 
   function addRecipeRow() {
     const usedIds = new Set(recipeRows.map((row) => row.ingredient_id));
     const available = ingredients.find((ing) => !usedIds.has(String(ing.id)));
     if (!available) {
-      setRecipeError("เพิ่มวัตถุดิบครบทุกรายการในคลังแล้ว หากต้องการเพิ่มให้สร้างวัตถุดิบใหม่ด้านล่างก่อน");
+      setRecipeError(
+        "เพิ่มวัตถุดิบครบทุกรายการในคลังแล้ว หากต้องการเพิ่มให้สร้างวัตถุดิบใหม่ด้านล่างก่อน",
+      );
       return;
     }
     setRecipeError("");
@@ -113,7 +175,11 @@ function RecipeEditorForm({
     ]);
   }
 
-  function stepRecipeQty(rowKey: string, baseUnit: string | undefined, direction: -1 | 1) {
+  function stepRecipeQty(
+    rowKey: string,
+    baseUnit: string | undefined,
+    direction: -1 | 1,
+  ) {
     setRecipeRows((prev) =>
       prev.map((item) => {
         if (item.key !== rowKey) return item;
@@ -121,7 +187,10 @@ function RecipeEditorForm({
         const safeCurrent = Number.isNaN(current) || current <= 0 ? 0 : current;
         const step = getRecipeStep(baseUnit, safeCurrent);
         const minVal = baseUnit === "กรัม" || baseUnit === "มล." ? 1 : 0.5;
-        const nextVal = Math.max(minVal, Math.round((safeCurrent + direction * step) * 100) / 100);
+        const nextVal = Math.max(
+          minVal,
+          Math.round((safeCurrent + direction * step) * 100) / 100,
+        );
         return { ...item, quantity_per_dish: String(nextVal) };
       }),
     );
@@ -150,8 +219,13 @@ function RecipeEditorForm({
     setSavingRecipe(true);
     try {
       await onSaveRecipe(menu.menu_item, parsed);
+      if (isBatchDirty) {
+        await onUpdateBatchSize(menu.menu_item, parsedBatch);
+      }
     } catch (reason) {
-      setRecipeError(reason instanceof Error ? reason.message : "บันทึกสูตรไม่สำเร็จ");
+      setRecipeError(
+        reason instanceof Error ? reason.message : "บันทึกสูตรไม่สำเร็จ",
+      );
     } finally {
       setSavingRecipe(false);
     }
@@ -166,9 +240,89 @@ function RecipeEditorForm({
             <span className="inactive-tag">ไม่อยู่ในชุดยอดขายปัจจุบัน</span>
           )}
         </div>
-        <button type="button" className="button-secondary" onClick={addRecipeRow} disabled={ingredients.length === 0}>
+        <button
+          type="button"
+          className="button-secondary"
+          onClick={addRecipeRow}
+          disabled={ingredients.length === 0}
+        >
           + เพิ่มวัตถุดิบในสูตร
         </button>
+      </div>
+
+      <div className="batch-setting-bar">
+        <div className="batch-setting-copy">
+          <strong>ขนาดหม้อ / ชุดเตรียมขั้นต่ำ (Batch Size)</strong>
+          <span>ยอดเตรียมแนะนำและใบสั่งซื้อจะปัดขึ้นเป็นทวีคูณของจำนวนนี้</span>
+        </div>
+        <div className="batch-setting-controls">
+          <div
+            className="batch-quick-pills"
+            role="group"
+            aria-label="เลือกขนาดชุดเตรียมด่วน"
+          >
+            {QUICK_BATCH_SIZES.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={
+                  "quick-unit-pill " +
+                  (parsedBatch === preset ? "is-active" : "")
+                }
+                disabled={savingBatch || busy}
+                onClick={() => {
+                  setBatchDraft(String(preset));
+                  setRecipeError("");
+                }}
+              >
+                {preset === 1 ? "1 จาน" : `ชุดละ ${preset}`}
+              </button>
+            ))}
+          </div>
+          <div className="batch-stepper">
+            <button
+              type="button"
+              className="recipe-step-btn"
+              aria-label={`ลดขนาดชุดเตรียม ${menu.menu_item}`}
+              disabled={savingBatch || busy || parsedBatch <= 1}
+              onClick={() => stepBatch(-1)}
+            >
+              −
+            </button>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={500}
+              step={1}
+              aria-label={`ขนาดชุดเตรียมขั้นต่ำ ${menu.menu_item} (จาน)`}
+              value={batchDraft}
+              disabled={savingBatch || busy}
+              onChange={(event) => {
+                setBatchDraft(event.target.value);
+                setRecipeError("");
+              }}
+            />
+            <button
+              type="button"
+              className="recipe-step-btn"
+              aria-label={`เพิ่มขนาดชุดเตรียม ${menu.menu_item}`}
+              disabled={savingBatch || busy || parsedBatch >= 500}
+              onClick={() => stepBatch(1)}
+            >
+              +
+            </button>
+            <span>จาน/ชุด</span>
+          </div>
+          <button
+            type="button"
+            className="button-secondary btn-xs"
+            disabled={!isBatchDirty || savingBatch || busy}
+            onClick={() => void handleBatchSave()}
+          >
+            {savingBatch ? "กำลังบันทึก..." : "บันทึกชุดเตรียม"}
+          </button>
+        </div>
       </div>
 
       {recipeRows.length === 0 ? (
@@ -176,7 +330,11 @@ function RecipeEditorForm({
           {ingredients.length === 0 ? (
             <>
               <p>ยังไม่มีวัตถุดิบในคลังสำหรับผูกสูตร</p>
-              <button type="button" className="button-primary" onClick={onQuickAddIngredient}>
+              <button
+                type="button"
+                className="button-primary"
+                onClick={onQuickAddIngredient}
+              >
                 + เพิ่มวัตถุดิบแรกเข้าคลัง
               </button>
             </>
@@ -196,7 +354,9 @@ function RecipeEditorForm({
                   onChange={(event) =>
                     setRecipeRows((prev) =>
                       prev.map((item) =>
-                        item.key === row.key ? { ...item, ingredient_id: event.target.value } : item,
+                        item.key === row.key
+                          ? { ...item, ingredient_id: event.target.value }
+                          : item,
                       ),
                     )
                   }
@@ -213,7 +373,9 @@ function RecipeEditorForm({
                     type="button"
                     className="recipe-step-btn"
                     aria-label={`ลดปริมาณ ${chosen?.name ?? "วัตถุดิบ"}`}
-                    onClick={() => stepRecipeQty(row.key, chosen?.base_unit, -1)}
+                    onClick={() =>
+                      stepRecipeQty(row.key, chosen?.base_unit, -1)
+                    }
                   >
                     −
                   </button>
@@ -227,7 +389,9 @@ function RecipeEditorForm({
                     onChange={(event) =>
                       setRecipeRows((prev) =>
                         prev.map((item) =>
-                          item.key === row.key ? { ...item, quantity_per_dish: event.target.value } : item,
+                          item.key === row.key
+                            ? { ...item, quantity_per_dish: event.target.value }
+                            : item,
                         ),
                       )
                     }
@@ -247,7 +411,11 @@ function RecipeEditorForm({
                   type="button"
                   className="icon-remove-btn"
                   aria-label="ลบแถวนี้"
-                  onClick={() => setRecipeRows((prev) => prev.filter((item) => item.key !== row.key))}
+                  onClick={() =>
+                    setRecipeRows((prev) =>
+                      prev.filter((item) => item.key !== row.key),
+                    )
+                  }
                 >
                   ×
                 </button>
@@ -257,10 +425,18 @@ function RecipeEditorForm({
         </div>
       )}
 
-      {recipeError && <div className="inline-error" role="alert">{recipeError}</div>}
+      {recipeError && (
+        <div className="inline-error" role="alert">
+          {recipeError}
+        </div>
+      )}
 
       <div className="recipe-form-actions">
-        <button type="submit" className="button-primary" disabled={savingRecipe || busy}>
+        <button
+          type="submit"
+          className="button-primary"
+          disabled={savingRecipe || busy}
+        >
           {savingRecipe ? "กำลังบันทึกสูตร..." : "บันทึกสูตรเมนูนี้"}
         </button>
       </div>
@@ -273,6 +449,7 @@ export function RecipeManagerPanel({
   recipes,
   busy,
   onSaveRecipe,
+  onUpdateBatchSize,
   onCreateIngredient,
   onUpdateIngredient,
   onDeleteIngredient,
@@ -298,9 +475,11 @@ export function RecipeManagerPanel({
     selectedMenu && recipes.some((menu) => menu.menu_item === selectedMenu)
       ? selectedMenu
       : defaultMenu;
-  const activeMenuObj = recipes.find((menu) => menu.menu_item === effectiveMenu);
+  const activeMenuObj = recipes.find(
+    (menu) => menu.menu_item === effectiveMenu,
+  );
   const editorKey = activeMenuObj
-    ? `${activeMenuObj.menu_item}:${activeMenuObj.items.map((l) => `${l.ingredient_id}=${l.quantity_per_dish}`).join(",")}`
+    ? `${activeMenuObj.menu_item}:${activeMenuObj.batch_size ?? 1}:${activeMenuObj.items.map((l) => `${l.ingredient_id}=${l.quantity_per_dish}`).join(",")}`
     : "empty";
 
   function openNewForm() {
@@ -330,10 +509,14 @@ export function RecipeManagerPanel({
     setFormError("");
     const name = form.name.trim();
     const baseUnit = form.base_unit.trim();
-    const stock = form.stock_on_hand.trim() === "" ? 0 : Number(form.stock_on_hand);
-    const packSize = form.pack_size.trim() === "" ? null : Number(form.pack_size);
-    const packCost = form.pack_cost.trim() === "" ? null : Number(form.pack_cost);
-    const shelfLife = form.shelf_life_days.trim() === "" ? null : Number(form.shelf_life_days);
+    const stock =
+      form.stock_on_hand.trim() === "" ? 0 : Number(form.stock_on_hand);
+    const packSize =
+      form.pack_size.trim() === "" ? null : Number(form.pack_size);
+    const packCost =
+      form.pack_cost.trim() === "" ? null : Number(form.pack_cost);
+    const shelfLife =
+      form.shelf_life_days.trim() === "" ? null : Number(form.shelf_life_days);
 
     if (!name) {
       setFormError("กรุณาระบุชื่อวัตถุดิบ");
@@ -387,18 +570,24 @@ export function RecipeManagerPanel({
       setShowOptionalFields(false);
       setForm(EMPTY_FORM);
     } catch (reason) {
-      setFormError(reason instanceof Error ? reason.message : "บันทึกวัตถุดิบไม่สำเร็จ");
+      setFormError(
+        reason instanceof Error ? reason.message : "บันทึกวัตถุดิบไม่สำเร็จ",
+      );
     } finally {
       setSavingIng(false);
     }
   }
 
   async function handleDelete(item: Ingredient) {
-    const usedIn = recipes.filter((menu) => menu.items.some((line) => line.ingredient_id === item.id));
-    const extra = usedIn.length > 0
-      ? `\nวัตถุดิบนี้ถูกใช้อยู่ในสูตร ${usedIn.map((m) => m.menu_item).join(", ")} และจะถูกลบออกจากสูตรเหล่านั้นด้วย`
-      : "";
-    if (!window.confirm(`ลบวัตถุดิบ "${item.name}" ออกจากคลังหรือไม่?${extra}`)) return;
+    const usedIn = recipes.filter((menu) =>
+      menu.items.some((line) => line.ingredient_id === item.id),
+    );
+    const extra =
+      usedIn.length > 0
+        ? `\nวัตถุดิบนี้ถูกใช้อยู่ในสูตร ${usedIn.map((m) => m.menu_item).join(", ")} และจะถูกลบออกจากสูตรเหล่านั้นด้วย`
+        : "";
+    if (!window.confirm(`ลบวัตถุดิบ "${item.name}" ออกจากคลังหรือไม่?${extra}`))
+      return;
     await onDeleteIngredient(item.id);
   }
 
@@ -412,7 +601,11 @@ export function RecipeManagerPanel({
           </div>
         </div>
 
-        <div className="menu-pill-list" role="tablist" aria-label="เลือกเมนูเพื่อแก้สูตร">
+        <div
+          className="menu-pill-list"
+          role="tablist"
+          aria-label="เลือกเมนูเพื่อแก้สูตร"
+        >
           {activeRecipes.map((menu) => {
             const isSelected = menu.menu_item === effectiveMenu;
             const needsRecipe = menu.items.length === 0;
@@ -422,10 +615,17 @@ export function RecipeManagerPanel({
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                className={"menu-pill " + (isSelected ? "is-active" : "") + (needsRecipe ? " is-missing" : "")}
+                className={
+                  "menu-pill " +
+                  (isSelected ? "is-active" : "") +
+                  (needsRecipe ? " is-missing" : "")
+                }
                 onClick={() => setSelectedMenu(menu.menu_item)}
               >
                 <span>{menu.menu_item}</span>
+                {(menu.batch_size ?? 1) > 1 && (
+                  <span className="batch-pill-xs">ชุดละ {menu.batch_size}</span>
+                )}
                 {needsRecipe ? (
                   <em>ยังไม่มีสูตร</em>
                 ) : (
@@ -449,7 +649,11 @@ export function RecipeManagerPanel({
                 : `เมนูเก่าที่ไม่อยู่ใน CSV ปัจจุบัน (${inactiveRecipes.length}) ▾`}
             </button>
             {showInactiveMenus && (
-              <div className="menu-pill-list is-inactive" role="tablist" aria-label="เมนูจากชุดข้อมูลก่อนหน้า">
+              <div
+                className="menu-pill-list is-inactive"
+                role="tablist"
+                aria-label="เมนูจากชุดข้อมูลก่อนหน้า"
+              >
                 {inactiveRecipes.map((menu) => {
                   const isSelected = menu.menu_item === effectiveMenu;
                   return (
@@ -458,7 +662,10 @@ export function RecipeManagerPanel({
                       type="button"
                       role="tab"
                       aria-selected={isSelected}
-                      className={"menu-pill is-inactive-pill " + (isSelected ? "is-active" : "")}
+                      className={
+                        "menu-pill is-inactive-pill " +
+                        (isSelected ? "is-active" : "")
+                      }
                       onClick={() => setSelectedMenu(menu.menu_item)}
                     >
                       <span>{menu.menu_item}</span>
@@ -478,6 +685,7 @@ export function RecipeManagerPanel({
             ingredients={ingredients}
             busy={busy}
             onSaveRecipe={onSaveRecipe}
+            onUpdateBatchSize={onUpdateBatchSize}
             onQuickAddIngredient={openNewForm}
           />
         ) : (
@@ -491,7 +699,11 @@ export function RecipeManagerPanel({
             <p className="eyebrow">คลังวัตถุดิบ</p>
             <h2>หน่วยนับ แพ็กสั่งซื้อ และอายุเก็บ ({ingredients.length})</h2>
           </div>
-          <button type="button" className="button-primary" onClick={openNewForm}>
+          <button
+            type="button"
+            className="button-primary"
+            onClick={openNewForm}
+          >
             + เพิ่มวัตถุดิบใหม่
           </button>
         </div>
@@ -499,8 +711,18 @@ export function RecipeManagerPanel({
         {formOpen && (
           <form className="ingredient-form" onSubmit={handleIngredientSubmit}>
             <div className="ingredient-form-title">
-              <strong>{editingId == null ? "เพิ่มวัตถุดิบแบบด่วน" : "แก้ไขข้อมูลวัตถุดิบ"}</strong>
-              <button type="button" className="text-close-btn" onClick={() => setFormOpen(false)}>ยกเลิก</button>
+              <strong>
+                {editingId == null
+                  ? "เพิ่มวัตถุดิบแบบด่วน"
+                  : "แก้ไขข้อมูลวัตถุดิบ"}
+              </strong>
+              <button
+                type="button"
+                className="text-close-btn"
+                onClick={() => setFormOpen(false)}
+              >
+                ยกเลิก
+              </button>
             </div>
 
             <div className="ing-quick-fields">
@@ -517,15 +739,23 @@ export function RecipeManagerPanel({
 
               <div className="ing-field">
                 <span>2. หมวดหมู่ *</span>
-                <div className="segmented-pills ing-cat-pills" role="group" aria-label="หมวดหมู่วัตถุดิบ">
-                  {([
-                    ["fresh", "ของสด"],
-                    ["dry", "ของแห้ง / เครื่องปรุง"],
-                  ] as [IngredientCategory, string][]).map(([cat, label]) => (
+                <div
+                  className="segmented-pills ing-cat-pills"
+                  role="group"
+                  aria-label="หมวดหมู่วัตถุดิบ"
+                >
+                  {(
+                    [
+                      ["fresh", "ของสด"],
+                      ["dry", "ของแห้ง / เครื่องปรุง"],
+                    ] as [IngredientCategory, string][]
+                  ).map(([cat, label]) => (
                     <button
                       key={cat}
                       type="button"
-                      className={"seg-pill " + (form.category === cat ? "is-active" : "")}
+                      className={
+                        "seg-pill " + (form.category === cat ? "is-active" : "")
+                      }
                       aria-pressed={form.category === cat}
                       onClick={() => setForm({ ...form, category: cat })}
                     >
@@ -537,12 +767,19 @@ export function RecipeManagerPanel({
 
               <div className="ing-field">
                 <span>3. หน่วยฐานในสูตร/สต็อก *</span>
-                <div className="quick-unit-pills" role="group" aria-label="หน่วยฐานยอดนิยม">
+                <div
+                  className="quick-unit-pills"
+                  role="group"
+                  aria-label="หน่วยฐานยอดนิยม"
+                >
                   {QUICK_UNITS.map((unit) => (
                     <button
                       key={unit}
                       type="button"
-                      className={"quick-unit-pill " + (form.base_unit.trim() === unit ? "is-active" : "")}
+                      className={
+                        "quick-unit-pill " +
+                        (form.base_unit.trim() === unit ? "is-active" : "")
+                      }
                       aria-pressed={form.base_unit.trim() === unit}
                       onClick={() => setForm({ ...form, base_unit: unit })}
                     >
@@ -556,7 +793,9 @@ export function RecipeManagerPanel({
                   aria-label="หน่วยฐานในสูตร/สต็อก"
                   placeholder="หรือพิมพ์หน่วยเอง เช่น ถ้วย, ช้อนโต๊ะ"
                   value={form.base_unit}
-                  onChange={(e) => setForm({ ...form, base_unit: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, base_unit: e.target.value })
+                  }
                 />
               </div>
             </div>
@@ -582,7 +821,9 @@ export function RecipeManagerPanel({
                     min={0}
                     step="any"
                     value={form.stock_on_hand}
-                    onChange={(e) => setForm({ ...form, stock_on_hand: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, stock_on_hand: e.target.value })
+                    }
                   />
                 </label>
 
@@ -595,7 +836,9 @@ export function RecipeManagerPanel({
                     step="any"
                     placeholder="เช่น 1000 สำหรับ 1 กก."
                     value={form.pack_size}
-                    onChange={(e) => setForm({ ...form, pack_size: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, pack_size: e.target.value })
+                    }
                   />
                 </label>
 
@@ -605,7 +848,9 @@ export function RecipeManagerPanel({
                     type="text"
                     placeholder="เช่น กก., ถุง 500 กรัม, แผง 30 ฟอง"
                     value={form.pack_label}
-                    onChange={(e) => setForm({ ...form, pack_label: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, pack_label: e.target.value })
+                    }
                   />
                 </label>
 
@@ -618,7 +863,9 @@ export function RecipeManagerPanel({
                     step="any"
                     placeholder="เช่น 85"
                     value={form.pack_cost}
-                    onChange={(e) => setForm({ ...form, pack_cost: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, pack_cost: e.target.value })
+                    }
                   />
                 </label>
 
@@ -631,19 +878,37 @@ export function RecipeManagerPanel({
                     step={1}
                     placeholder="เช่น 2 หรือ 3 วันสำหรับของสด"
                     value={form.shelf_life_days}
-                    onChange={(e) => setForm({ ...form, shelf_life_days: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, shelf_life_days: e.target.value })
+                    }
                   />
                 </label>
               </div>
             )}
 
-            {formError && <div className="inline-error" role="alert">{formError}</div>}
+            {formError && (
+              <div className="inline-error" role="alert">
+                {formError}
+              </div>
+            )}
 
             <div className="recipe-form-actions">
-              <button type="submit" className="button-primary" disabled={savingIng}>
-                {savingIng ? "กำลังบันทึก..." : editingId == null ? "เพิ่มวัตถุดิบ" : "บันทึกการแก้ไข"}
+              <button
+                type="submit"
+                className="button-primary"
+                disabled={savingIng}
+              >
+                {savingIng
+                  ? "กำลังบันทึก..."
+                  : editingId == null
+                    ? "เพิ่มวัตถุดิบ"
+                    : "บันทึกการแก้ไข"}
               </button>
-              <button type="button" className="button-secondary" onClick={() => setFormOpen(false)}>
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => setFormOpen(false)}
+              >
                 ยกเลิก
               </button>
             </div>
@@ -666,21 +931,35 @@ export function RecipeManagerPanel({
                     </span>
                   </div>
                   <div className="ing-master-meta">
-                    <span>สต็อก: <b>{formatQuantity(item.stock_on_hand, item.base_unit)}</b></span>
+                    <span>
+                      สต็อก:{" "}
+                      <b>
+                        {formatQuantity(item.stock_on_hand, item.base_unit)}
+                      </b>
+                    </span>
                     {item.pack_size != null ? (
                       <span>
-                        แพ็ก: {formatQuantity(item.pack_size, item.base_unit)} ({item.pack_label || "แพ็ก"})
-                        {item.pack_cost != null ? ` · ${formatBaht(item.pack_cost)}` : ""}
+                        แพ็ก: {formatQuantity(item.pack_size, item.base_unit)} (
+                        {item.pack_label || "แพ็ก"})
+                        {item.pack_cost != null
+                          ? ` · ${formatBaht(item.pack_cost)}`
+                          : ""}
                       </span>
                     ) : (
                       <span>ซื้อตามปริมาณจริง</span>
                     )}
-                    {item.shelf_life_days != null && <span>อายุเก็บ {item.shelf_life_days} วัน</span>}
+                    {item.shelf_life_days != null && (
+                      <span>อายุเก็บ {item.shelf_life_days} วัน</span>
+                    )}
                   </div>
                 </div>
 
                 <div className="ing-master-actions">
-                  <button type="button" className="button-secondary btn-xs" onClick={() => openEditForm(item)}>
+                  <button
+                    type="button"
+                    className="button-secondary btn-xs"
+                    onClick={() => openEditForm(item)}
+                  >
                     แก้ไข
                   </button>
                   <button
