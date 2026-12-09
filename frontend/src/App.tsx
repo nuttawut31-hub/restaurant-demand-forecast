@@ -228,6 +228,14 @@ export default function App() {
     setError("");
     setForecast(null);
     setLoadingForecast(true);
+    setPromoMap((prev) => {
+      const next: PromoMap = {};
+      for (const [menu, dates] of Object.entries(prev)) {
+        const futureDates = dates.filter((d) => d > result.date);
+        if (futureDates.length > 0) next[menu] = futureDates;
+      }
+      return next;
+    });
     await loadOverview();
     setDatasetVersion((v) => v + 1);
     const dateLabel = new Intl.DateTimeFormat("th-TH", {
@@ -239,6 +247,11 @@ export default function App() {
       `บันทึกยอดขายวันที่ ${dateLabel} แล้ว (เพิ่มใหม่ ${result.inserted_count} · อัปเดต ${result.updated_count} · อัปเดตผลพยากรณ์แล้ว)`,
     );
   }
+
+  const handleProcurementDataChanged = useCallback(async () => {
+    await loadOverview();
+    setDatasetVersion((v) => v + 1);
+  }, [loadOverview]);
 
   async function handleRestore() {
     if (
@@ -302,7 +315,7 @@ export default function App() {
           datasetVersion={datasetVersion}
           promoMap={promoMap}
           onClearPromos={handleClearPromos}
-          onDataChanged={loadOverview}
+          onDataChanged={handleProcurementDataChanged}
           onNotice={setNotice}
           onError={setError}
         />
@@ -491,11 +504,12 @@ export default function App() {
           </div>
         )}
       </main>
-      <DailySalesModal
-        open={dailyModalOpen}
-        onClose={() => setDailyModalOpen(false)}
-        onSaved={handleDailySalesSaved}
-      />
+      {dailyModalOpen && (
+        <DailySalesModal
+          onClose={() => setDailyModalOpen(false)}
+          onSaved={handleDailySalesSaved}
+        />
+      )}
     </div>
   );
 }

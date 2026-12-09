@@ -145,12 +145,20 @@ export function ProcurementPage({
   async function handleSaveRecipe(
     menuItem: string,
     items: { ingredient_id: number; quantity_per_dish: number }[],
+    batchSize?: number,
   ) {
     setBusy(true);
     onError("");
     try {
       await saveMenuRecipe(menuItem, items);
-      await refreshAll(`บันทึกสูตร "${menuItem}" แล้ว`);
+      if (batchSize != null) {
+        await updateMenuBatchSize(menuItem, batchSize);
+      }
+      const message =
+        batchSize != null
+          ? `บันทึกสูตรและตั้งค่าชุดเตรียม "${menuItem}" (ชุดละ ${batchSize} จาน) แล้ว`
+          : `บันทึกสูตร "${menuItem}" แล้ว`;
+      await refreshAll(message);
     } finally {
       setBusy(false);
     }

@@ -8,7 +8,6 @@ import {
 import { formatShortDate } from "../utils/format";
 
 type Props = {
-  open: boolean;
   onClose: () => void;
   onSaved: (result: DailySalesSaveResult) => Promise<void>;
 };
@@ -36,7 +35,7 @@ function getRelativeLocalIsoDate(offsetDays: number): string {
   return toLocalIsoDate(d);
 }
 
-export function DailySalesModal({ open, onClose, onSaved }: Props) {
+export function DailySalesModal({ onClose, onSaved }: Props) {
   const [todayStr] = useState(() => toLocalIsoDate(new Date()));
   const [yesterdayStr] = useState(() => getRelativeLocalIsoDate(-1));
   const [targetDate, setTargetDate] = useState(() =>
@@ -52,7 +51,6 @@ export function DailySalesModal({ open, onClose, onSaved }: Props) {
   const [newMenuName, setNewMenuName] = useState("");
 
   useEffect(() => {
-    if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !saving) {
         onClose();
@@ -60,10 +58,9 @@ export function DailySalesModal({ open, onClose, onSaved }: Props) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, saving, onClose]);
+  }, [saving, onClose]);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
     setLoading(true);
     setError("");
@@ -82,13 +79,11 @@ export function DailySalesModal({ open, onClose, onSaved }: Props) {
           promotion: Boolean(entry.promotion),
         }));
         setRows(mapped);
-        if (
+        setShowExtras(
           mapped.some(
             (row) => row.units_prepared !== "" || row.units_wasted !== "",
-          )
-        ) {
-          setShowExtras(true);
-        }
+          ),
+        );
       })
       .catch((reason: unknown) => {
         if (!active) return;
@@ -104,9 +99,7 @@ export function DailySalesModal({ open, onClose, onSaved }: Props) {
     return () => {
       active = false;
     };
-  }, [open, targetDate]);
-
-  if (!open) return null;
+  }, [targetDate]);
 
   const hasExistingOnDate = rows.some((row) => row.exists);
 

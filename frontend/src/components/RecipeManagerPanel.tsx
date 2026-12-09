@@ -14,6 +14,7 @@ type Props = {
   onSaveRecipe: (
     menuItem: string,
     items: { ingredient_id: number; quantity_per_dish: number }[],
+    batchSize?: number,
   ) => Promise<void>;
   onUpdateBatchSize: (menuItem: string, batchSize: number) => Promise<void>;
   onCreateIngredient: (input: IngredientInput) => Promise<void>;
@@ -84,6 +85,7 @@ type RecipeEditorFormProps = {
   onSaveRecipe: (
     menuItem: string,
     items: { ingredient_id: number; quantity_per_dish: number }[],
+    batchSize?: number,
   ) => Promise<void>;
   onUpdateBatchSize: (menuItem: string, batchSize: number) => Promise<void>;
   onQuickAddIngredient: () => void;
@@ -121,6 +123,7 @@ function RecipeEditorForm({
     Number.isInteger(parsedBatch) &&
     parsedBatch >= 1 &&
     parsedBatch <= 500;
+  const hasBatchChanged = batchDraft.trim() !== String(savedBatchSize);
   const isBatchDirty = isBatchValid && parsedBatch !== savedBatchSize;
 
   function stepBatch(delta: number) {
@@ -216,12 +219,20 @@ function RecipeEditorForm({
       parsed.push({ ingredient_id: ingId, quantity_per_dish: qty });
     }
 
+    if (hasBatchChanged && !isBatchValid) {
+      setRecipeError(
+        "ขนาดชุดเตรียมขั้นต่ำต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง 500 จาน",
+      );
+      return;
+    }
+
     setSavingRecipe(true);
     try {
-      await onSaveRecipe(menu.menu_item, parsed);
-      if (isBatchDirty) {
-        await onUpdateBatchSize(menu.menu_item, parsedBatch);
-      }
+      await onSaveRecipe(
+        menu.menu_item,
+        parsed,
+        isBatchDirty ? parsedBatch : undefined,
+      );
     } catch (reason) {
       setRecipeError(
         reason instanceof Error ? reason.message : "บันทึกสูตรไม่สำเร็จ",

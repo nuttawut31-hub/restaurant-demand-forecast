@@ -3589,6 +3589,16 @@ button,
   font-size: var(--font-xs);
   line-height: var(--leading-normal);
 }
+.upload-sample-warn {
+  border: 1px solid #ead3a1;
+  border-left: 3px solid #d97706;
+  border-radius: 9px;
+  padding: 10px 13px;
+  color: #75420c;
+  background: #fff9eb;
+  font-size: var(--font-sm);
+  line-height: var(--leading-normal);
+}
 
 .batch-setting-bar {
   display: flex;
